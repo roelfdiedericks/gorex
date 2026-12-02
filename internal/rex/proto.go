@@ -181,6 +181,11 @@ type CreateOptions struct {
 	// Serial, when set, has the session talk to a serial port instead
 	// of running a program.
 	Serial *SerialOptions `json:"serial,omitempty"`
+	// Resume, when set, has the session bring back a program by its
+	// resume command, which a session of the server before this one
+	// reported (resume.go): in the shell, after its startup files, or as
+	// the session's first process.
+	Resume *ResumeCommand `json:"resume,omitempty"`
 }
 
 // SerialOptions are a serial port's, for a session of one: the path it

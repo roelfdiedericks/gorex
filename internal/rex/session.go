@@ -68,6 +68,11 @@ type session struct {
 	readDone           chan struct{}
 	pausing            atomic.Bool
 	pauseAck, pauseEnd chan struct{}
+	// resumeToken is the token of the Program Resume Protocol its first
+	// process got, "" for none; resume keeps the reports made with it
+	// (resume.go).
+	resumeToken string
+	resume      *resumeStore
 }
 
 // attached is a connection attached to a session, whose frames a
@@ -115,14 +120,15 @@ type tty interface {
 	hangup()
 }
 
-func newSession(id string, o CreateOptions, emit func(Response)) (*session, error) {
+func newSession(id string, o CreateOptions, emit func(Response), rs *resumeStore) (*session, error) {
 	cols, rows := o.Cols, o.Rows
 	if cols <= 0 || rows <= 0 {
 		cols, rows = 80, 24
 	}
 	var (
-		p    tty
-		name string
+		p     tty
+		name  string
+		token string
 	)
 	if o.Serial != nil {
 		p, name = openSerial(*o.Serial), o.Serial.Path
@@ -135,7 +141,22 @@ func newSession(id string, o CreateOptions, emit func(Response)) (*session, erro
 		if dir == "" {
 			dir, _ = os.UserHomeDir()
 		}
-		env := sessionEnv(id, o.Identity, o.TSP, o.Env)
+		// No program of a server with root's or an administrator's
+		// rights may have a command run later without asking.
+		if rs != nil && !elevated() {
+			token = newResumeToken()
+		}
+		env := sessionEnv(id, o.Identity, o.TSP, token, o.Env)
+		if o.Resume != nil {
+			cmd := *o.Resume
+			if cmd.Dir == "" {
+				cmd.Dir = dir
+			}
+			dir = cmd.Dir
+			if path, argv, env, err = resumeStart(path, argv, env, cmd); err != nil {
+				return nil, err
+			}
+		}
 		if p, err = startPTY(path, argv, dir, env, cols, rows); err != nil {
 			return nil, err
 		}
@@ -145,7 +166,7 @@ func newSession(id string, o CreateOptions, emit func(Response)) (*session, erro
 	if o.Scrollback > 0 {
 		lines = o.Scrollback
 	}
-	s := &session{id: id, shell: name, created: time.Now(), p: p, lines: lines, images: o.ImageLimit, cols: cols, rows: rows, emit: emit}
+	s := &session{id: id, shell: name, created: time.Now(), p: p, lines: lines, images: o.ImageLimit, cols: cols, rows: rows, emit: emit, resumeToken: token, resume: rs}
 	s.tsp.on, s.tsp.cols = o.TSP, cols
 	if err := s.start(nil); err != nil {
 		p.hangup()
@@ -220,8 +241,9 @@ func (s *session) start(screen []byte) error {
 
 // sessionEnv returns the environment of a session's shell: the server's,
 // without what other terminals set, and what terminal apps set, with
-// TERM_PROGRAM by identity; tsp tells that the session answers TSP.
-func sessionEnv(id, identity string, tsp bool, extra []string) []string {
+// TERM_PROGRAM by identity; tsp tells that the session answers TSP, and
+// token is its Program Resume Protocol's, "" for none.
+func sessionEnv(id, identity string, tsp bool, token string, extra []string) []string {
 	var env []string
 	hasLang := false
 	for _, kv := range os.Environ() {
@@ -232,7 +254,9 @@ func sessionEnv(id, identity string, tsp bool, extra []string) []string {
 			k == "COLUMNS", k == "LINES", k == "SHLVL", k == "OLDPWD", k == "PWD", k == "_",
 			strings.HasPrefix(k, "ITERM_"), strings.HasPrefix(k, "GHOSTTY_"), strings.HasPrefix(k, "KITTY_"),
 			strings.HasPrefix(k, "VSCODE_"), strings.HasPrefix(k, "WEZTERM_"), strings.HasPrefix(k, "ALACRITTY_"),
-			strings.HasPrefix(k, "GOREX_"), strings.HasPrefix(k, "MYGO_"):
+			strings.HasPrefix(k, "GOREX_"), strings.HasPrefix(k, "MYGO_"),
+			// A terminal never passes its own token on.
+			k == resumeTokenEnv:
 			continue
 		case k == "LANG" || k == "LC_ALL" || k == "LC_CTYPE":
 			hasLang = true
@@ -255,6 +279,9 @@ func sessionEnv(id, identity string, tsp bool, extra []string) []string {
 	}
 	if !hasLang {
 		env = append(env, "LANG=en_US.UTF-8")
+	}
+	if token != "" {
+		env = append(env, resumeTokenEnv+"="+token)
 	}
 	return append(env, extra...)
 }
@@ -307,6 +334,8 @@ func (s *session) read() {
 			}
 			s.tspPad()
 			s.status.feed(out)
+			reports := s.status.resumes
+			s.status.resumes = nil
 			s.paste.feed(out)
 			for a := range s.clients {
 				a.reads = append(a.reads, s.paste.reads...)
@@ -318,6 +347,9 @@ func (s *session) read() {
 			s.lastOutput = time.Now()
 			s.wake()
 			s.mu.Unlock()
+			for _, body := range reports {
+				s.resumeReport(body)
+			}
 			if query {
 				// The program asks whether the terminal speaks the
 				// Program Status Protocol, which the server does.
@@ -342,6 +374,18 @@ func (s *session) wake() {
 	for a := range s.clients {
 		a.poke()
 	}
+}
+
+// resumeReport takes a report of the Program Resume Protocol.
+func (s *session) resumeReport(body string) {
+	if s.resume == nil {
+		return
+	}
+	r, ignore, err := parseResume(body, s.resumeToken, time.Now().Unix())
+	if ignore || err != nil && r.pid == 0 {
+		return
+	}
+	s.resume.accept(s.id, s.p.pid(), r, err)
 }
 
 // attach attaches a connection: the session takes its size and colors,

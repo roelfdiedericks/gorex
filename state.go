@@ -471,6 +471,9 @@ type App struct {
 	hostForget string
 	// restartAsk has the window ask before its session server restarts.
 	restartAsk bool
+	// resumeOffers are the programs the window asks whether to bring
+	// back, after the server restarted (resume.go).
+	resumeOffers []resumeOffer
 	// importForm is the import dialog of PuTTY's and KiTTY's sessions,
 	// and convertKey the palette's dialog converting a PuTTY key.
 	importForm   *importForm
@@ -591,6 +594,13 @@ func (t *Tab) setFocus(p *Pane) {
 // newPane makes a pane with a new session in dir; one with no session, and
 // a message, when the server can't start it.
 func (a *App) newPane(dir string, cols, rows int) *Pane {
+	return a.startPane(dir, cols, rows, nil)
+}
+
+// startPane makes a pane with a new session in dir, as newPane, which
+// brings back a program by its resume command when resume is set: in a
+// plain shell when the server can't.
+func (a *App) startPane(dir string, cols, rows int, resume *rex.ResumeCommand) *Pane {
 	if cols <= 0 {
 		cols, rows = 80, 24
 	}
@@ -612,6 +622,8 @@ func (a *App) newPane(dir string, cols, rows int) *Pane {
 		// A serial host's session is its port's.
 		r, _ := findRemote(a.bind.serial)
 		o.Serial = serialOptions(r)
+	default:
+		o.Resume = resume
 	}
 	if err != nil {
 		client = nil
@@ -619,6 +631,11 @@ func (a *App) newPane(dir string, cols, rows int) *Pane {
 		err = errors.New("not connected to the server")
 	}
 	if client != nil {
+		info, err = client.Create(o)
+	}
+	if err != nil && o.Resume != nil && client != nil && !closed(client.Closed()) {
+		log.Printf("bringing back %q: %v", o.Resume.Argv, err)
+		o.Resume = nil
 		info, err = client.Create(o)
 	}
 	if err != nil && dir != hostHome && client != nil && !closed(client.Closed()) {
@@ -1576,6 +1593,7 @@ func (a *App) restore() bool {
 			}
 		}
 	}
+	resumes := a.takeResumes(&l, live)
 	used := map[string]bool{}
 	var load func(s *savedNode, t *Tab, parent *Node) *Node
 	load = func(s *savedNode, t *Tab, parent *Node) *Node {
@@ -1599,7 +1617,17 @@ func (a *App) restore() bool {
 					p = &Pane{ID: a.id(), SID: s.SID, info: in, startDir: s.Dir}
 					a.attach(p, in.Cols, in.Rows)
 				} else {
-					p = a.newPane(s.Dir, s.Cols, s.Rows)
+					cmd, has := resumes[s.SID]
+					delete(resumes, s.SID)
+					switch {
+					case has && a.resumeWithoutAsking(cmd):
+						p = a.startPane(s.Dir, s.Cols, s.Rows, &cmd)
+					default:
+						p = a.newPane(s.Dir, s.Cols, s.Rows)
+						if has && a.eff.Shell.Resume != "never" {
+							a.resumeOffers = append(a.resumeOffers, resumeOffer{pane: p, cmd: cmd})
+						}
+					}
 					p.restored = true
 				}
 			}

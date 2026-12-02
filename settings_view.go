@@ -489,6 +489,11 @@ func (a *App) settingControl(c *ui.Context, k *colors, scope string, f field) {
 		})
 	case "shell.startIn":
 		choices(c, &target, effv, []string{"current", "home"}, []string{"The current pane's directory", "Home"}, changed)
+	case "shell.resume":
+		ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
+			choices(c, &target, effv, []string{"ask", "always", "never"}, []string{"Ask", "Always", "Never"}, changed)
+			ui.Text(c, "For programs that asked to be resumed, such as omp.").FontSize(11).TextColor(k.textFaint)
+		})
 	case "general.startWith":
 		choices(c, &target, effv, []string{"local", "lastHost"}, []string{thisMachine(), "The last host"}, changed)
 	case "general.serverFallback":

@@ -124,9 +124,11 @@ func processDir(h windows.Handle) string {
 	return d
 }
 
-// procTree is the processes of the system by their parents.
+// procTree is the processes of the system by their parents, and their
+// parents.
 type procTree struct {
 	children map[uint32][]uint32
+	parent   map[uint32]uint32
 	name     map[uint32]string
 }
 
@@ -144,7 +146,7 @@ func processTree() procTree {
 	if time.Since(procTreeCache.at) < 100*time.Millisecond {
 		return procTreeCache.tree
 	}
-	t := procTree{children: map[uint32][]uint32{}, name: map[uint32]string{}}
+	t := procTree{children: map[uint32][]uint32{}, parent: map[uint32]uint32{}, name: map[uint32]string{}}
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return t
@@ -155,6 +157,7 @@ func processTree() procTree {
 	for err := windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
 		if e.ProcessID != e.ParentProcessID {
 			t.children[e.ParentProcessID] = append(t.children[e.ParentProcessID], e.ProcessID)
+			t.parent[e.ProcessID] = e.ParentProcessID
 		}
 		t.name[e.ProcessID] = windows.UTF16ToString(e.ExeFile[:])
 	}
@@ -192,3 +195,37 @@ func started(pid uint32) (int64, bool) {
 	}
 	return created.Nanoseconds() / 100, true
 }
+
+// procIdentity returns a running process's parent, when it started and
+// the user it runs as (a SID); ok is false when it is gone.
+func procIdentity(pid int) (ppid int, start int64, user string, ok bool) {
+	if pid <= 0 {
+		return
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return
+	}
+	defer windows.CloseHandle(h)
+	var code uint32
+	if windows.GetExitCodeProcess(h, &code) != nil || code != 259 { // STILL_ACTIVE
+		return
+	}
+	var created, exited, kernel, usr windows.Filetime
+	if windows.GetProcessTimes(h, &created, &exited, &kernel, &usr) != nil {
+		return
+	}
+	var tok windows.Token
+	if windows.OpenProcessToken(h, windows.TOKEN_QUERY, &tok) != nil {
+		return
+	}
+	defer tok.Close()
+	u, err := tok.GetTokenUser()
+	if err != nil {
+		return
+	}
+	return int(processTree().parent[uint32(pid)]), created.Nanoseconds() / 100, u.User.Sid.String(), true
+}
+
+// elevated tells that the server runs with an administrator's rights.
+func elevated() bool { return windows.GetCurrentProcessToken().IsElevated() }

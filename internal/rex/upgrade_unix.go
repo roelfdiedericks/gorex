@@ -43,6 +43,9 @@ type sessionState struct {
 	CellHeight int       `json:"cellHeight,omitempty"`
 	// Paste tells that a program takes paste events (mode 5522).
 	Paste bool `json:"paste,omitempty"`
+	// ResumeToken is the token of the Program Resume Protocol the
+	// session's first process got.
+	ResumeToken string `json:"resumeToken,omitempty"`
 	// TSP tells that the session answers the Tern Surface Protocol;
 	// Surfaces are its program's live surfaces, with their documents,
 	// Kept those kept after their close, NextImage the last anchor's
@@ -123,7 +126,7 @@ func (s *Server) upgrade(exe string) error {
 		defer ss.mu.Unlock()
 		ses := sessionState{
 			ID: ss.id, Shell: ss.shell, Created: ss.created, PID: ss.p.pid(), FD: -1, Lines: ss.lines, Images: ss.images,
-			Cols: ss.cols, Rows: ss.rows, CellWidth: ss.cellWidth, CellHeight: ss.cellHeight, Paste: ss.paste.on, TSP: ss.tsp.on,
+			Cols: ss.cols, Rows: ss.rows, CellWidth: ss.cellWidth, CellHeight: ss.cellHeight, Paste: ss.paste.on, TSP: ss.tsp.on, ResumeToken: ss.resumeToken,
 			Surfaces: ss.tsp.live(), Kept: ss.tsp.kept, NextImage: ss.tsp.nextImage, Blobs: ss.tsp.blobList(),
 			Exited: ss.exited || !paused[i], Code: ss.code, Output: ss.output,
 			Bells: ss.bells.Load(), LastOutput: ss.lastOutput, LastInput: ss.lastInput,
@@ -282,7 +285,7 @@ func (st *upgradeState) adopt() (*os.File, net.Listener, error) {
 // resume takes the sessions of the server this one replaced.
 func (s *Server) resume(st *upgradeState) {
 	for _, ses := range st.Sessions {
-		ss, err := resumeSession(ses, s.events.send)
+		ss, err := resumeSession(ses, s.events.send, s.resumes)
 		if err != nil {
 			log.Printf("rex: resuming session %s: %v", ses.ID, err)
 			continue
@@ -296,7 +299,7 @@ func (s *Server) resume(st *upgradeState) {
 	}
 }
 
-func resumeSession(st sessionState, emit func(Response)) (*session, error) {
+func resumeSession(st sessionState, emit func(Response), rs *resumeStore) (*session, error) {
 	lines := st.Lines
 	if lines == 0 {
 		lines = keptLines(st.Keep)
@@ -306,6 +309,7 @@ func resumeSession(st sessionState, emit func(Response)) (*session, error) {
 		cols: st.Cols, rows: st.Rows, cellWidth: st.CellWidth, cellHeight: st.CellHeight, paste: pasteTracker{on: st.Paste},
 		tsp:    tspTracker{on: st.TSP, cols: st.Cols, cellW: st.CellWidth, cellH: st.CellHeight, nextImage: st.NextImage},
 		output: st.Output, lastOutput: st.LastOutput, lastInput: st.LastInput,
+		resumeToken: st.ResumeToken, resume: rs,
 	}
 	s.bells.Store(st.Bells)
 	if st.Exited {

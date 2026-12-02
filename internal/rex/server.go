@@ -44,6 +44,8 @@ type Server struct {
 	// agents relays the ssh agents forwarded to the bridges connected
 	// now (agent.go).
 	agents agentRelay
+	// resumes keeps the programs' resume commands (resume.go).
+	resumes *resumeStore
 }
 
 // idleTimeout is how long a server with no sessions and no app waits
@@ -96,6 +98,7 @@ func serve(state string) error {
 	s := &Server{
 		sessions: map[string]*session{}, docs: map[string]json.RawMessage{}, started: time.Now(), ln: ln, lock: lock,
 		hostDone: make(chan struct{}), idleFrom: time.Now(), quit: make(chan struct{}), events: newEvents(),
+		resumes: newResumeStore(dir),
 	}
 	s.exe, s.exeTime = Executable()
 	if st != nil {
@@ -108,6 +111,7 @@ func serve(state string) error {
 	}()
 	go s.watchIdle()
 	go s.watchSessions()
+	go s.watchResumes()
 	go func() {
 		<-s.quit
 		ln.Close()
@@ -308,7 +312,7 @@ func (s *Server) do(req Request) (any, error) {
 			o = *req.Create
 		}
 		id := newID()
-		ss, err := newSession(id, o, s.events.send)
+		ss, err := newSession(id, o, s.events.send, s.resumes)
 		if err != nil {
 			return nil, err
 		}
@@ -335,6 +339,8 @@ func (s *Server) do(req Request) (any, error) {
 			s.idleFrom = time.Now()
 		}
 		s.mu.Unlock()
+		// The user closed it: its program is not brought back.
+		s.resumes.dropSession(req.SID)
 		s.events.broadcast("sessions", "")
 		return nil, nil
 	case "resize":
@@ -439,6 +445,12 @@ func (s *Server) do(req Request) (any, error) {
 		return deleteFile(req.Path)
 	case "gitStatus":
 		return gitStatus(req.Path)
+	case "takeResume":
+		var sids []string
+		if err := json.Unmarshal(req.Value, &sids); err != nil {
+			return nil, err
+		}
+		return s.resumes.take(sids, s.sessionState), nil
 	case "shutdown":
 		go func() {
 			time.Sleep(50 * time.Millisecond)
@@ -460,6 +472,43 @@ func (s *Server) do(req Request) (any, error) {
 		return nil, nil
 	}
 	return nil, fmt.Errorf("unknown op %q", req.Op)
+}
+
+// sessionState tells whether a session is this server's, and whether it
+// runs.
+func (s *Server) sessionState(sid string) (ours, running bool) {
+	s.mu.Lock()
+	ss := s.sessions[sid]
+	s.mu.Unlock()
+	if ss == nil {
+		return false, false
+	}
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	return true, !ss.exited
+}
+
+// watchResumes drops, every second, the resume records whose process or
+// session is gone, until the server quits.
+func (s *Server) watchResumes() {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-s.quit:
+			return
+		case <-tick.C:
+		}
+		s.resumes.sweep(func(sid string) (bool, bool) {
+			select {
+			case <-s.quit:
+				// Quitting ends the sessions: their records stay.
+				return false, false
+			default:
+			}
+			return s.sessionState(sid)
+		})
+	}
 }
 
 // docKey tells whether a key names a document the server may keep.

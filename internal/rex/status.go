@@ -63,8 +63,10 @@ type statusTracker struct {
 	escaped, osc, oscEscaped, over bool
 	body                           []byte
 	// query tells that a program asked whether the terminal speaks the
-	// protocol, to answer.
-	query bool
+	// protocol, to answer; resumes are the bodies of the Program Resume
+	// Protocol's reports read (resume.go).
+	query   bool
+	resumes []string
 }
 
 // feed reads output, and reports whether the status may have changed.
@@ -134,6 +136,9 @@ func (t *statusTracker) end() bool {
 		return false
 	case strings.HasPrefix(body, "7501;"):
 		return t.report(body[len("7501;"):])
+	case strings.HasPrefix(body, "7577;"):
+		t.resumes = append(t.resumes, body[len("7577;"):])
+		return false
 	case strings.HasPrefix(body, "9;4;") || body == "9;4":
 		return t.progress(body)
 	case body == "133;A" || strings.HasPrefix(body, "133;A;"):

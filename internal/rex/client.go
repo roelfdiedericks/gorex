@@ -336,6 +336,19 @@ func (c *Client) Set(key string, v json.RawMessage) error {
 	return c.call(Request{Op: "set", Key: key, Value: v}, nil)
 }
 
+// TakeResume returns the resume commands that the programs of sids, the
+// sessions of the server before this one, reported, which the server
+// then forgets; none from a server that keeps none.
+func (c *Client) TakeResume(sids []string) (map[string]ResumeCommand, error) {
+	v, err := json.Marshal(sids)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]ResumeCommand
+	err = c.call(Request{Op: "takeResume", Value: v}, &out)
+	return out, err
+}
+
 // Stat describes a file of the host's.
 func (c *Client) Stat(path string) (fi FileInfo, err error) {
 	err = c.call(Request{Op: "stat", Path: path}, &fi)

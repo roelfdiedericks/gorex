@@ -3,6 +3,7 @@ package rex
 import (
 	"bytes"
 	"encoding/binary"
+	"strconv"
 	"sync"
 	"unsafe"
 
@@ -76,6 +77,21 @@ func inspect(pid int) (p procInfo) {
 		}
 	}
 	return p
+}
+
+// procIdentity returns a running process's parent, when it started (in
+// microseconds) and the user it runs as; ok is false when it is gone or a
+// zombie.
+func procIdentity(pid int) (ppid int, start int64, user string, ok bool) {
+	if pid <= 0 {
+		return
+	}
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || k.Proc.P_pid != int32(pid) || k.Proc.P_stat == 5 { // SZOMB
+		return
+	}
+	t := k.Proc.P_starttime
+	return int(k.Eproc.Ppid), t.Sec*1_000_000 + int64(t.Usec), strconv.FormatUint(uint64(k.Eproc.Ucred.Uid), 10), true
 }
 
 func sysctlString(name string) string {

@@ -159,3 +159,10 @@ func shellCommand(cmd []string, login bool) (path string, argv []string, name st
 	}
 	return path, argv, filepath.Base(cmd[0]), nil
 }
+
+// elevated tells that the server runs as root.
+func elevated() bool { return os.Geteuid() == 0 }
+
+// powershellPrompt is Windows': PowerShell elsewhere finds its directory
+// as other shells do.
+const powershellPrompt = ""

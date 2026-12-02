@@ -185,6 +185,12 @@ type Shell struct {
 	StartIn string `json:"startIn,omitempty" kind:"host" label:"New tabs start in" group:"Shell"`
 	// Env adds to the environment of new sessions, one KEY=value per line.
 	Env string `json:"env,omitempty" kind:"host" label:"Environment" group:"Shell"`
+	// Resume is what happens to the programs that asked to be resumed
+	// (OSC 7577) when the host's session server restarted: "ask",
+	// "always" or "never"; ResumeAlways names the programs resumed
+	// without asking, separated by commas or spaces.
+	Resume       string `json:"resume,omitempty" kind:"host" label:"Resume programs after the server restarts" group:"Shell"`
+	ResumeAlways string `json:"resumeAlways,omitempty" kind:"host" label:"Resume without asking" group:"Shell"`
 }
 
 type General struct {
@@ -265,7 +271,7 @@ var builtin = Settings{
 		LineHeight: 1.5, WrapGuides: "100", SoftWrap: off, DiffLayout: "split", DiffInline: "words",
 		HiddenFiles: on, MaxFile: 8 << 20, OpenOn: "click", Peek: on, PreviewOnOpen: on, MarkdownPreview: "mygo", Mermaid: on,
 	},
-	Shell: Shell{Login: on, StartIn: "current"},
+	Shell: Shell{Login: on, StartIn: "current", Resume: "ask"},
 	General: General{
 		ConfirmClose: off, Notifications: off, Notify: on, NotifyAfter: 8, Attention: on, ReconnectAttempts: 5,
 		LogWhileConnecting: on, StartWith: "local", ServerFallback: "ask",
