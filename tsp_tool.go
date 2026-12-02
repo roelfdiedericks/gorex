@@ -28,18 +28,41 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 		tool.Radius(cardR).Background(k.card).Border(1, k.cardBorder).Padding(10, 14)
 	}
 	tool.Children(func() {
-		h := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth()
+		// The head as Tern's: a quiet line, a faint rounded tint under
+		// the pointer; the fold arrow, the time of a quick run, the
+		// program's actions and Copy command shown only then.
+		h := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().MinHeight(24).Padding(0, 6).Margin(0, -6, 0, -6).Radius(7)
+		hot := h.Hovered()
+		collapsible, _ := n.Props["collapsible"].(bool)
+		if hot && collapsible {
+			h.Background(k.text.Alpha(0.03))
+		}
 		// The file the card names (its href), its name a link to it.
 		href, _ := n.Props["href"].(string)
 		file := tspFileHref(href)
 		opened := false
-		if collapsible, _ := n.Props["collapsible"].(bool); collapsible {
+		if collapsible {
 			h.Unselectable()
 		}
 		h.Children(func() {
-			a.tspChevron(c, k, n, collapsed)
-			a.tspIcon(c, k, tspToolIcon(name))
-			a.tspRich(c, k, n.Props["title"], 13, true).Shrink(0)
+			ic := k.textMuted
+			switch status {
+			case "running", "pending":
+				ic = k.busy
+			case "error", "failed":
+				ic = k.attention
+			}
+			glyph := tspIconSVG(tspToolIcon(name))
+			if tspToolIcon(name) == "terminal" {
+				// Tern's shell tools: a terminal in a box.
+				glyph = icon("square-terminal")
+			}
+			if glyph != nil {
+				ui.Icon(c.Key("icon"), glyph).Size(14, 14).TextColor(ic).Shrink(0)
+			} else {
+				a.tspIcon(c, k, tspToolIcon(name))
+			}
+			a.tspRich(c, k, n.Props["title"], 13, false).FontWeight(500).Shrink(0)
 			if target := n.Props["target"]; target != nil {
 				kind, _ := n.Props["targetKind"].(string)
 				if file != "" {
@@ -57,41 +80,105 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 					a.tspToolTarget(c, k, target, kind, false, false).Shrink(1).MinWidth(0)
 				}
 			}
+			ui.Box(c.Key("room")).Grow(1)
 			if meta, _ := n.Props["meta"].([]any); len(meta) > 0 {
 				for i, m := range meta {
-					a.tspRich(c.Key(fmt.Sprintf("meta%d", i)), k, m, 12, false).TextColor(k.textMuted).Shrink(0)
+					a.tspRich(c.Key(fmt.Sprintf("meta%d", i)), k, m, 11.5, false).Font(a.tspLook().mono).TextColor(k.textFaint).Shrink(0)
 				}
 			}
 			a.tspChips(c, k, n.Props["badges"])
-			ui.Box(c).Grow(1)
 			if note := n.Props["note"]; note != nil {
 				a.tspRich(c, k, note, 12, false).TextColor(k.textMuted)
 			}
-			if exit, _ := n.Props["exit"].(float64); exit != 0 {
+			// A run's state, time and exit are in its box's foot (tspRun),
+			// as Tern's, not repeated in the head.
+			footed := tspHasRun(body)
+			if exit, _ := n.Props["exit"].(float64); exit != 0 && !footed {
 				ui.Text(c, fmt.Sprintf("exit %d", int(exit))).FontSize(a.tspText(11)).TextColor(k.attention).Padding(1, 6).Radius(4).Background(k.hover)
 			}
-			if took, ok := n.Props["took"].(float64); ok && status != "running" {
-				ui.Text(c, elapsedText(took/1000)).FontSize(a.tspText(12)).TextColor(k.textMuted)
-			} else if age, ok := n.Props["age"].(float64); ok {
-				var stopped *float64
-				if status != "running" && status != "pending" {
-					stopped = &age
+			// The time in the terminal's font, faint; a quick run's only
+			// under the pointer.
+			running := status == "running" || status == "pending"
+			timeText := func(secs float64) {
+				label := elapsedText(secs)
+				if secs < 60 {
+					label = fmt.Sprintf("%.1fs", secs)
 				}
-				ui.Text(c, elapsedText(a.liveMS(c, p, sf, n.ID, age, stopped)/1000)).FontSize(a.tspText(12)).TextColor(k.textMuted)
+				col := k.textFaint
+				if running {
+					col = k.textMuted
+				}
+				tt := ui.Text(c.Key("time"), label).Font(a.tspLook().mono).FontSize(a.tspText(11.5)).TextColor(col).SingleLine().Shrink(0)
+				if !running && secs < 1 && !hot {
+					tt.Opacity(0)
+				}
 			}
-			if status != "" && status != "done" {
+			switch took, ok := n.Props["took"].(float64); {
+			case footed:
+			case ok && !running:
+				timeText(took / 1000)
+			default:
+				if age, ok := n.Props["age"].(float64); ok {
+					var stopped *float64
+					if !running {
+						stopped = &age
+					}
+					timeText(a.liveMS(c, p, sf, n.ID, age, stopped) / 1000)
+				}
+			}
+			switch {
+			case footed:
+			case status != "" && status != "done":
 				a.tspStatus(c, k, status)
-			} else if status == "done" && !flat {
+			case status == "done" && !flat:
 				ui.Text(c, "✓").FontSize(a.tspText(12)).TextColor(k.busy)
 			}
-			a.tspActions(c, k, p, sf, n, n.Props["tools"])
+			if tools, _ := n.Props["tools"].([]any); len(tools) > 0 {
+				acts := ui.Row(c.Key("acts")).Gap(4).AlignItems(ui.Center).Shrink(0)
+				if !hot {
+					acts.Opacity(0)
+				}
+				acts.Children(func() { a.tspActions(c, k, p, sf, n, tools) })
+			}
+			if collapsible && !sf.Closed {
+				open := float32(1)
+				if collapsed {
+					open = 0
+				}
+				s := a.tspText(13)
+				ch := ui.Icon(c.Key("fold"), icon("chevron-down")).Size(s, s).TextColor(k.textMuted).Shrink(0)
+				ch.Rotate(-90 * (1 - ch.Animate("open", open, 200*time.Millisecond)))
+				ch.Opacity(ch.Animate("shown", map[bool]float32{true: 1, false: 0}[hot], 150*time.Millisecond))
+			}
+			// Copy command, as Tern's: the raw command line.
+			command, _ := n.Props["command"].(string)
+			if kind, _ := n.Props["targetKind"].(string); command == "" && kind == "command" {
+				command, _ = n.Props["target"].(string)
+			}
+			if command != "" {
+				cp := ui.Box(c.Key("copy")).Size(22, 22).Radius(6).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
+					Cursor(ui.CursorPointer).Tooltip("Copy command").Label("Copy command")
+				col := k.textMuted
+				if cp.Hovered() {
+					cp.Background(k.text.Alpha(0.06))
+					col = k.text
+				}
+				cp.Opacity(cp.Animate("shown", map[bool]float32{true: 1, false: 0}[hot], 150*time.Millisecond))
+				cp.Children(func() { ui.Icon(c, icon("copy")).Size(13, 13).TextColor(col) })
+				if hot && cp.Clicked() {
+					a.services.WriteClipboard(command)
+					a.tspLinkClicked = true
+				}
+			}
 		})
 		if !opened {
 			// A click on the file's name opened it, not the fold.
 			a.tspFoldHead(h, p, sf, n, collapsed)
 		}
-		if intent != "" && status == "running" {
-			ui.Text(c, intent).FontSize(a.tspText(12)).TextColor(k.textMuted).Italic()
+		// The model's intent: the working row shows it while the call
+		// runs, the head's tooltip after, as omp asks.
+		if intent != "" && status != "running" {
+			h.Tooltip(intent)
 		}
 		if len(body) == 0 {
 			return
@@ -135,6 +222,17 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 	return tool
 }
 
+// tspHasRun reports whether a tool's body holds a run's box (omp.run),
+// whose foot shows the run's state and time.
+func tspHasRun(body []*rex.TSPNode) bool {
+	for _, ch := range body {
+		if role, _ := ch.Props["role"].(string); role == "omp.run" {
+			return true
+		}
+	}
+	return false
+}
+
 // tspToolTarget draws a tool's primary argument by its kind: a command in
 // the mono face, a path with its directory dim and its name strong, a
 // pattern or a query quoted in the accent color. A link (the file the
@@ -171,7 +269,7 @@ func (a *App) tspToolTarget(c *ui.Context, k *colors, v any, kind string, link, 
 	case "pattern", "query":
 		t = ui.Text(c, "“"+s+"”").Font(mono).FontSize(a.tspCode(12)).TextColor(k.busy).SingleLine()
 	case "text":
-		t = ui.Text(c, s).FontSize(a.tspText(12)).TextColor(ink).SingleLine()
+		t = ui.Text(c, s).FontSize(a.tspText(13)).TextColor(ink).SingleLine()
 	default:
 		first, _, _ := strings.Cut(s, "\n")
 		t = ui.Text(c, first).Font(mono).FontFeatures(a.tspLook().monoFeatures...).FontSize(a.tspCode(12)).TextColor(ink).SingleLine()
@@ -311,7 +409,7 @@ func (a *App) liveMS(c *ui.Context, p *Pane, sf *rex.Surface, id string, age flo
 	}
 	st, ok := p.elapsed[key]
 	if !ok || st.age != age {
-		st = elapsedStart{age: age, at: time.Now()}
+		st = elapsedStart{age: age, at: time.Now(), image: sf.Image, id: id}
 		if p.elapsed == nil {
 			p.elapsed = map[string]elapsedStart{}
 		}
@@ -325,4 +423,16 @@ func (a *App) liveMS(c *ui.Context, p *Pane, sf *rex.Surface, id string, age flo
 		})
 	}
 	return age + float64(time.Since(st.at)/time.Millisecond)
+}
+
+// sweepTimers forgets the live timers whose node the surfaces no longer
+// have, as the working row between turns: the next turn's row, which
+// often has the same id and the same age, counts from when it comes, not
+// from the first turn's.
+func (p *Pane) sweepTimers() {
+	for key, st := range p.elapsed {
+		if !p.mirror.Has(st.image, st.id) {
+			delete(p.elapsed, key)
+		}
+	}
 }

@@ -36,11 +36,14 @@ func (a *App) view(c *ui.Context) {
 	a.uiTheme.ScrollbarWidth, a.uiTheme.ScrollbarStyle.MinLength, a.uiTheme.ScrollbarsAlways = ap.ScrollbarWidth, ap.ScrollbarMinLength, is(ap.ScrollbarsAlways)
 	c.SetTheme(&a.uiTheme)
 	a.postMu.Lock()
-	toasts := a.toastQueue
-	a.toastQueue = nil
+	toasts, closes := a.toastQueue, a.toastCloses
+	a.toastQueue, a.toastCloses = nil, nil
 	a.postMu.Unlock()
 	for _, t := range toasts {
 		c.AddToast(t)
+	}
+	for _, id := range closes {
+		c.CloseToast(id)
 	}
 	k := a.colors(c)
 	focused := a.win == nil || a.win.IsFocused()

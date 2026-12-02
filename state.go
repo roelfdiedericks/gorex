@@ -108,12 +108,23 @@ type Pane struct {
 	// elapsed is when the window first saw each live timer of a surface
 	// (by anchor and node id) and the age it had then.
 	elapsed map[string]elapsedStart
+	// toastActs are the toasts with an action the pane's programs
+	// raised that show, by toast id: each closes when its node goes
+	// (sweepToasts).
+	toastActs map[string]toastNode
 	// folds is how the user folded a surface's collapsible nodes (by
 	// anchor and node id), over what the program said.
 	folds map[string]bool
 	// codeMore are the code blocks of the pane's surfaces whose preview
 	// the user opened to show them whole, by surface image and node id.
 	codeMore map[string]bool
+	// shellHover is the step under the pointer in each shell node of the
+	// pane's surfaces, by surface image and node id (tspShell).
+	shellHover map[string]string
+	// tspRevealAt is when the pointer was last over each message of the
+	// pane's surfaces whose footer or tools show under it, by surface
+	// image and node id (tspRevealing).
+	tspRevealAt map[string]time.Time
 	// tspFollows are the scroll of the pane's surfaces' bounded output
 	// blocks, and how many lines each had, by surface image and node id
 	// (tspFollowOf).
@@ -344,6 +355,9 @@ type App struct {
 	// tspJobRow tells that a job widget's bar or meter row is being
 	// drawn, whose label is small (trayText's job widget roles).
 	tspJobRow bool
+	// tspUsageRow tells that omp's usage line under an answer is being
+	// drawn, whose texts are small and faint.
+	tspUsageRow bool
 	// tspList and tspSelected are the list being drawn and its selected
 	// item; tspOverlays the overlays of the surface being drawn, which
 	// float over it after it.
@@ -406,6 +420,19 @@ type App struct {
 	// tspInOverlay tells that an overlay's nodes are being drawn, which
 	// draw as Tern's sheets do.
 	tspInOverlay bool
+	// tspInRun tells that a segment of a run's box is being drawn
+	// (tspRun), which draws no frame of its own.
+	tspInRun bool
+	// tspShowTools tells that the message being drawn (an answer, a
+	// prompt) is under the pointer, or left it a moment ago: its footer
+	// or tools show (tspRevealing).
+	tspShowTools bool
+	// tspThoughtBody is how a thought's Markdown draws while one is
+	// being drawn (tspThought), nil else.
+	tspThoughtBody *tspThoughtLook
+	// tspUserBody tells that a prompt bubble's Markdown is being drawn
+	// (tspPrompt): Tern's 1.5 lines and 8 DIP between paragraphs.
+	tspUserBody bool
 	// peek is the file shown in the popup over a pane, nil for none
 	// (tsp_files.go).
 	peek *filePeek
@@ -492,8 +519,10 @@ type App struct {
 	postMu sync.Mutex
 	posted []func()
 	// toasts are queued from other goroutines, for the next frame to
-	// show (AddToast needs the frame's context).
-	toastQueue []ui.Toast
+	// show (AddToast needs the frame's context), and toastCloses the
+	// ids of those to close.
+	toastQueue  []ui.Toast
+	toastCloses []string
 	// services keeps redraw requests available to menu callbacks.
 	services ui.Services
 }
@@ -670,9 +699,16 @@ func (a *App) attach(p *Pane, cols, rows int) {
 					break
 				}
 				p.tspHints = append(p.tspHints, hints...)
+				for _, h := range hints {
+					if h.Op == "toast" {
+						a.tspToast(p, h)
+					}
+				}
 			}
 			sfs := p.mirror.List()
 			p.surfaces = sfs
+			p.sweepTimers()
+			a.sweepToasts(p)
 			// The rows told for a surface stand until the server's
 			// anchor has them, or the surface is gone.
 			for id, size := range p.surfaceRows {

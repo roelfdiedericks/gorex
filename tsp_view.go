@@ -1082,6 +1082,30 @@ func (a *App) surfacePressed(t *Tab, p *Pane) {
 	a.changed()
 }
 
+// tspRevealing reports whether a message's footer or tools show: while the
+// pointer is over the message (hovered), and half a second after it left,
+// as Tern's, the window drawn again when that time is up.
+func (a *App) tspRevealing(c *ui.Context, p *Pane, sf *rex.Surface, id string, hovered bool) bool {
+	key := fmt.Sprintf("%d/%s", sf.Image, id)
+	if hovered {
+		if p.tspRevealAt == nil {
+			p.tspRevealAt = map[string]time.Time{}
+		}
+		p.tspRevealAt[key] = time.Now()
+		return true
+	}
+	at, ok := p.tspRevealAt[key]
+	if !ok {
+		return false
+	}
+	if left := 500*time.Millisecond - time.Since(at); left > 0 {
+		c.After(left)
+		return true
+	}
+	delete(p.tspRevealAt, key)
+	return false
+}
+
 // tspNode draws a node and its children, and returns its element: none
 // for a node drawn elsewhere (an overlay) or not at all.
 func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) (el ui.Element) {
@@ -1109,6 +1133,10 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 	case "col":
 		if a.tspPinned && strings.HasPrefix(role, "omp.editor") {
 			el = a.tspComposer(c, key, k, t, p, sf, n)
+			break
+		}
+		if role == "omp.run" {
+			el = a.tspRun(c, key, k, t, p, sf, n)
 			break
 		}
 		if role == "omp.tray" {
@@ -1188,6 +1216,15 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			// leaves it.
 			col.Grow(1).MinHeight(0)
 		}
+		if role == "omp.assistant" || role == "omp.assistant.rewound" {
+			// Its turn footer shows while the pointer is over the
+			// answer (tspRevealing).
+			was := a.tspShowTools
+			a.tspShowTools = a.tspRevealing(c, p, sf, n.ID, col.Hovered())
+			el = col.Children(children)
+			a.tspShowTools = was
+			break
+		}
 		el = col.Children(children)
 	case "row":
 		if role == "omp.btn" {
@@ -1247,6 +1284,18 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			if row.Hovered() {
 				row.Background(k.text.Alpha(0.08))
 			}
+		case role == "omp.usage.turn":
+			// A request's usage under its answer: one line, as Tern's.
+			row.FillWidth().MinHeight(20)
+		case role == "omp.turn.usage" || role == "omp.user.tools":
+			// An answer's footer and a message's tools, as Tern's: kept
+			// in their place but unseen until the pointer is over their
+			// message, fading in, and out half a second after it leaves.
+			target, d := float32(0), 100*time.Millisecond
+			if a.tspShowTools {
+				target, d = 1, 180*time.Millisecond
+			}
+			row.FillWidth().Opacity(row.Animate("reveal", target, d))
 		case !a.tspPinned:
 			row.FillWidth()
 		case role == "omp.composer.model":
@@ -1379,6 +1428,12 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 				children()
 				a.tspJobRow = false
 			})
+		case "omp.usage.turn":
+			el = row.Children(func() {
+				a.tspUsageRow = true
+				children()
+				a.tspUsageRow = false
+			})
 		case "omp.composer.focus":
 			el = row.Children(func() { a.tspFocusLine(c, k, t, p, sf, n) })
 		case "omp.composer.exit":
@@ -1408,48 +1463,69 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			el = a.tspChip(c, key, k, t, p, sf, n)
 			break
 		}
+		if role == "omp.user" || role == "omp.user.synthetic" {
+			el = a.tspPrompt(c, key, k, t, p, sf, n)
+			break
+		}
 		status, _ := n.Props["status"].(string)
 		variant, _ := n.Props["variant"].(string)
 		head, body, collapsed := a.tspFold(p, sf, n)
-		card := ui.Column(key).Gap(a.tspGap(10)).FillWidth()
-		if variant != "bare" && a.tspFlat == 0 {
-			card.Radius(cardR).Background(k.card).Border(1, k.cardBorder).Padding(a.tspGap(12), a.tspGap(14))
-			if tone, _ := n.Props["tone"].(string); tone != "" {
-				if bg, ok := a.toneBg(k, tone); ok {
-					card.Background(bg)
+		drawCard := func(key *ui.Context) ui.Element {
+			card := ui.Column(key).Gap(a.tspGap(10)).FillWidth()
+			if variant != "bare" && a.tspFlat == 0 {
+				card.Radius(cardR).Background(k.card).Border(1, k.cardBorder).Padding(a.tspGap(12), a.tspGap(14))
+				if tone, _ := n.Props["tone"].(string); tone != "" {
+					if bg, ok := a.toneBg(k, tone); ok {
+						card.Background(bg)
+					}
+				}
+				if selected, _ := n.Props["selected"].(bool); selected {
+					card.Border(1, k.busy)
 				}
 			}
-			if selected, _ := n.Props["selected"].(bool); selected {
-				card.Border(1, k.busy)
-			}
-		}
-		card.Children(func() {
-			h := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth()
-			if collapsible, _ := n.Props["collapsible"].(bool); collapsible {
-				h.Unselectable()
-			}
-			h.Children(func() {
-				a.tspChevron(c, k, n, collapsed)
-				if head != nil {
-					a.tspHead = true
-					ui.Box(c).Grow(1).Children(func() { a.tspNode(c, k, t, p, sf, head) })
-					a.tspHead = false
-				} else {
-					a.tspRich(c, k, n.Props["head"], 14, true).Grow(1)
+			card.Children(func() {
+				collapsible, _ := n.Props["collapsible"].(bool)
+				if head == nil && tspPlain(n.Props["head"], "") == "" && status == "" && !collapsible {
+					// No heading, fold or status: only the body, as
+					// Tern's prompt bubble shows only its text.
+					for _, ch := range body {
+						a.tspNode(c, k, t, p, sf, ch)
+					}
+					return
 				}
-				if status != "" {
-					a.tspStatus(c, k, status)
+				h := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth()
+				if collapsible {
+					h.Unselectable()
+				}
+				h.Children(func() {
+					a.tspChevron(c, k, n, collapsed)
+					if head != nil {
+						a.tspHead = true
+						ui.Box(c).Grow(1).Children(func() { a.tspNode(c, k, t, p, sf, head) })
+						a.tspHead = false
+					} else {
+						a.tspRich(c, k, n.Props["head"], 14, true).Grow(1)
+					}
+					if status != "" {
+						a.tspStatus(c, k, status)
+					}
+				})
+				a.tspFoldHead(h, p, sf, n, collapsed)
+				if !collapsed {
+					for _, ch := range body {
+						a.tspNode(c, k, t, p, sf, ch)
+					}
 				}
 			})
-			a.tspFoldHead(h, p, sf, n, collapsed)
-			if !collapsed {
-				for _, ch := range body {
-					a.tspNode(c, k, t, p, sf, ch)
-				}
-			}
-		})
-		el = card
+			return card
+		}
+		el = drawCard(key)
 	case "section":
+		if role == "omp.thinking" || role == "omp.thinking.live" {
+			// A thought, apart from the answer, as Tern's (tsp_thought.go).
+			el = a.tspThought(c, key, k, t, p, sf, n)
+			break
+		}
 		head, body, collapsed := a.tspFold(p, sf, n)
 		sec := ui.Column(key).Gap(a.tspGap(8)).FillWidth()
 		sec.Children(func() {
@@ -1517,6 +1593,16 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			spanSize = 11.5
 		}
 		switch {
+		case role == "omp.usage":
+			el = a.tspUsageLine(c, k, tspPlain(n.Props["spans"], text))
+		case a.tspUsageRow && isSpans:
+			// A request's usage under its answer, as Tern's: small, in
+			// the terminal's font, faint.
+			sp, _ := a.tspSpans(k, spans, 10.5, false)
+			for i := range sp {
+				sp[i].Font, sp[i].Color = a.tspLook().mono, k.textFaint
+			}
+			el = ui.RichText(c, sp...)
 		case role == "omp.jobs.state" && toned:
 			// The selected job's status: MyGo's badge in its tone.
 			el = ui.Badge(c, tspPlain(n.Props["spans"], text)).Background(toneCol.Alpha(0.15)).TextColor(toneCol)
@@ -1579,15 +1665,28 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		}
 	case "md":
 		look := a.tspLook()
-		box := ui.Box(key).FillWidth()
+		// A thought's text in omp's thinking color, smaller, with Tern's
+		// 20 DIP lines at 13 (tspThought); else the message's.
+		ink, size, lh, blocks := k.text, a.tspMsg(14), look.lineHeight, 0.75*look.gap
+		if th := a.tspThoughtBody; th != nil {
+			ink, size, lh = th.color, th.size, 20.0/13
+		}
+		if a.tspUserBody {
+			lh, blocks = 1.5, 8/size
+		}
+		box := ui.Box(key)
+		if !a.tspUserBody {
+			// A prompt's text sizes its bubble; the rest fill the width.
+			box.FillWidth()
+		}
 		box.Children(func() {
 			markdown.View(c, text, &markdown.Options{
 				Theme: &markdown.Theme{
-					Text: k.text, Muted: k.textMuted, Link: k.busy,
+					Text: ink, Muted: k.textMuted, Link: k.busy,
 					// The surfaces' messages and code, by the OMP settings:
 					// the body at the message size, code in ems of it.
-					Font: look.font, FontSize: a.tspMsg(14), LineHeight: look.lineHeight,
-					CodeFont: look.mono, CodeSize: a.tspCode(12) / a.tspMsg(14), BlockSpacing: 0.75 * look.gap,
+					Font: look.font, FontSize: size, LineHeight: lh,
+					CodeFont: look.mono, CodeSize: a.tspCode(12) / size, BlockSpacing: blocks,
 				},
 				// Charts come as SVG: drawn in the theme's colors with
 				// their labels, once the block is whole. Mermaid diagrams
@@ -1813,15 +1912,8 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		})
 		el = ag
 	case "toast":
-		sub, _ := n.Props["sub"].(string)
-		toast := ui.Column(key).Gap(2).Padding(6, 10).Radius(6).Background(k.panel).Border(1, k.panelBorder)
-		toast.Children(func() {
-			ui.Text(c, text).FontSize(a.tspText(12)).TextColor(k.text)
-			if sub != "" {
-				ui.Text(c, sub).FontSize(a.tspText(11)).TextColor(k.textMuted)
-			}
-		})
-		el = toast
+		// Not in the surface: the window shows it as one of its toasts
+		// as it comes (tspToast), as Tern does.
 	case "chart":
 		el = a.tspChart(c, k, key, n)
 	case "table":
@@ -1857,7 +1949,14 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		}
 		sp.Children(func() {
 			if frame >= 0 {
-				ui.Text(c, tspStarburst[frame]).FontSize(a.tspText(15)).TextColor(k.busy).Width(a.tspText(15)).Shrink(0)
+				col := k.busy
+				if role == "omp.thinking.spin" {
+					// omp's thinking color, as Tern's.
+					if th, ok := a.spanColor(k, "thinkingMedium"); ok {
+						col = th
+					}
+				}
+				ui.Text(c, tspStarburst[frame]).FontSize(a.tspText(15)).TextColor(col).Width(a.tspText(15)).Shrink(0)
 			} else {
 				activityDot(c, k.busy, 8)
 			}
@@ -1994,6 +2093,10 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		return
 	case "tool":
 		el = a.tspTool(c, key, k, t, p, sf, n)
+	case "shell":
+		// A Bash call's command as omp's shell engine presents it
+		// (tsp_shell.go).
+		el = a.tspShell(c, key, k, p, sf, n)
 	case "picker":
 		// A modal sheet, drawn over the surface after it.
 		if !sf.Closed {
@@ -2004,6 +2107,9 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		value, _ := n.Props["value"].(float64)
 		unit, _ := n.Props["unit"].(string)
 		el = ui.Text(c, fmt.Sprintf("%.1f %s", value, unit)).FontSize(a.tspText(12)).TextColor(k.textMuted).SingleLine().Shrink(0)
+		if a.tspUsageRow {
+			el.Font(a.tspLook().mono).FontSize(a.tspText(10.5))
+		}
 	case "ansi":
 		// A program's terminal output in its colors (the terminal's
 		// palette), cut to the preview it asks for; with a height bound
@@ -2044,6 +2150,13 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		if a.tspInOverlay {
 			fill, edge = k.text.Alpha(0.04), k.panelBorder
 		}
+		pad := [4]float32{10, 14, 10, 14}
+		radius, border := float32(6), float32(1)
+		if a.tspInRun {
+			// A segment of its run's box (tspRun), which frames and pads
+			// it.
+			fill, edge, pad, radius, border = ui.Transparent, ui.Transparent, [4]float32{}, 0, 0
+		}
 		bound, _ := n.Props["max"].(map[string]any)
 		if _, ok := bound["h"]; ok && !previewed {
 			f := p.tspFollowOf(fmt.Sprintf("%d/%s", sf.Image, n.ID))
@@ -2057,7 +2170,7 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			f.lines = len(lines)
 			// The scroll inset in its box, so that the text keeps clear
 			// of the edges and the scroll bar as it scrolls.
-			block := ui.Column(key).Radius(6).Background(fill).Border(1, edge).FillWidth().Padding(10, 6, 10, 14).Clip()
+			block := ui.Column(key).Radius(radius).Background(fill).Border(border, edge).FillWidth().Padding(pad[0], pad[1]*6/14, pad[2], pad[3]).Clip()
 			block.Children(func() {
 				ui.Scroll(c).TrackScroll(&f.scroll).FillWidth().MinHeight(0).Shrink(1).Children(func() {
 					ui.Column(c).Padding(0, 14, 0, 0).Children(body)
@@ -2066,7 +2179,7 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			el = block
 			break
 		}
-		el = ui.Column(key).Radius(6).Background(fill).Border(1, edge).FillWidth().Padding(10, 14).Clip().Children(body)
+		el = ui.Column(key).Radius(radius).Background(fill).Border(border, edge).FillWidth().Padding(pad[0], pad[1], pad[2], pad[3]).Clip().Children(body)
 	case "checklist":
 		phases, _ := n.Props["phases"].([]any)
 		if mode, _ := n.Props["mode"].(string); mode == "hud" {
@@ -2565,6 +2678,41 @@ func (a *App) tspSpans(k *colors, v []any, size float32, bold bool) ([]ui.Span, 
 	return spans, hrefs
 }
 
+// tspUsageLine draws omp's usage line under a group of reads (omp.usage)
+// as Tern's: in the terminal's font, faint, under a hairline, each icon in
+// the icon font a little larger, with room after it.
+func (a *App) tspUsageLine(c *ui.Context, k *colors, line string) ui.Element {
+	size := a.tspText(12.5)
+	mono := a.tspLook().mono
+	var spans []ui.Span
+	var run strings.Builder
+	var gap float32
+	flush := func() {
+		if run.Len() > 0 {
+			spans = append(spans, ui.Span{Text: run.String(), Font: mono, Size: size, Color: k.textFaint, PaddingStart: gap})
+			run.Reset()
+		}
+		gap = 0
+	}
+	for _, r := range strings.Join(strings.Fields(line), " ") {
+		if !tspIconRune(r) {
+			run.WriteRune(r)
+			continue
+		}
+		flush()
+		spans = append(spans, ui.Span{Text: string(r), Font: symbolsFont, Size: size * 1.1, Color: k.textFaint, PaddingX: size * 0.1})
+		gap = size * 0.35
+	}
+	flush()
+	return ui.RichText(c, spans...).FillWidth().Padding(5, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(k.text.Alpha(0.08))
+}
+
+// tspIconRune reports whether r is an icon of the Nerd Fonts, which omp
+// writes in its text: a character of a private use area.
+func tspIconRune(r rune) bool {
+	return r >= 0xe000 && r <= 0xf8ff || r >= 0xf0000
+}
+
 // tspSmallButton draws omp's button (kind button): its icon, its text and
 // its key caps, quiet until the pointer is over it; tone error colors it.
 // The node's click action makes it act (tspClick); its title is its
@@ -2820,10 +2968,13 @@ func elapsedText(secs float64) string {
 }
 
 // elapsedStart is a live timer as the window first saw it: the age the
-// program gave, and when.
+// program gave, and when; image and id name its node, without which it
+// is forgotten (sweepTimers).
 type elapsedStart struct {
-	age float64
-	at  time.Time
+	age   float64
+	at    time.Time
+	image uint32
+	id    string
 }
 
 // tspFold reads a card's or section's head and body: the head is the
@@ -3394,13 +3545,20 @@ func (a *App) tspCodeBlock(c *ui.Context, key *ui.Context, k *colors, p *Pane, s
 	// In a sheet, as Tern's: a faint fill under a hairline, roomier;
 	// a job's command without its language.
 	fill, edge, py, px := k.bgLow, k.cardBorder, float32(8), float32(10)
-	if a.tspInOverlay {
+	radius, border := float32(6), float32(1)
+	switch {
+	case a.tspInRun:
+		// A segment of its run's box (tspRun), which frames and pads it,
+		// as Tern's run input, without a language label.
+		fill, edge, py, px, radius, border = ui.Transparent, ui.Transparent, 0, 0, 0, 0
+		lang, path = "", ""
+	case a.tspInOverlay:
 		fill, edge, py, px = k.text.Alpha(0.04), k.panelBorder, 10, 14
 	}
 	if role, _ := n.Props["role"].(string); role == "omp.jobs.command" {
 		lang, path = "", ""
 	}
-	block := ui.Column(key).Radius(6).Background(fill).Border(1, edge).FillWidth().MinWidth(0).Clip()
+	block := ui.Column(key).Radius(radius).Background(fill).Border(border, edge).FillWidth().MinWidth(0).Clip()
 	block.Children(func() {
 		if lang != "" || path != "" {
 			label := path

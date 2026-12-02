@@ -3,6 +3,7 @@ package rex
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 )
 
 // tspDoc indexes surfaces' documents and applies frame ops to them: the
@@ -50,7 +51,9 @@ func (d *tspDoc) drop(sf *Surface) {
 
 // apply applies a frame op to a surface's document. It returns the op's
 // name, with its node and argument for the ops that change nothing kept
-// (settle, focus, reveal, scroll), which a window acts on.
+// (settle, focus, reveal, scroll), which a window acts on; or "toast"
+// and the node of a toast it added or gave new text, which a window
+// shows (tspToast).
 func (d *tspDoc) apply(sf *Surface, raw json.RawMessage) (name, id, arg string) {
 	var op []json.RawMessage
 	if json.Unmarshal(raw, &op) != nil || len(op) == 0 {
@@ -81,7 +84,11 @@ func (d *tspDoc) apply(sf *Surface, raw json.RawMessage) (name, id, arg string) 
 		if json.Unmarshal(op[4], &n) != nil || n.ID == "" {
 			return
 		}
-		if nodes[n.ID] != nil {
+		// The toasts the node had, and their text: one it has again,
+		// as when omp draws a part of the screen anew, is not new.
+		had := map[string]any{}
+		if old := nodes[n.ID]; old != nil {
+			eachToast(old, func(t *TSPNode) { had[t.ID] = t.Props["text"] })
 			touch(nodes, parents, parents[n.ID])
 		}
 		d.remove(sf, n.ID)
@@ -100,6 +107,15 @@ func (d *tspDoc) apply(sf *Surface, raw json.RawMessage) (name, id, arg string) 
 		index(&n, parent)
 		patchItems(n.Props)
 		touch(nodes, parents, n.ID)
+		toast := ""
+		eachToast(&n, func(t *TSPNode) {
+			if text, ok := had[t.ID]; toast == "" && (!ok || !reflect.DeepEqual(text, t.Props["text"])) {
+				toast = t.ID
+			}
+		})
+		if toast != "" {
+			return "toast", toast, ""
+		}
 	case "set":
 		// ["set", id, props]: a null prop deletes it.
 		n := nodes[str(1)]
@@ -110,6 +126,7 @@ func (d *tspDoc) apply(sf *Surface, raw json.RawMessage) (name, id, arg string) 
 		if json.Unmarshal(op[2], &props) != nil {
 			return
 		}
+		toast := n.Kind == "toast" && props["text"] != nil && !reflect.DeepEqual(props["text"], n.Props["text"])
 		if n.Props == nil {
 			n.Props = map[string]any{}
 		}
@@ -122,6 +139,9 @@ func (d *tspDoc) apply(sf *Surface, raw json.RawMessage) (name, id, arg string) 
 		}
 		patchItems(n.Props)
 		touch(nodes, parents, n.ID)
+		if toast {
+			return "toast", n.ID, ""
+		}
 	case "text":
 		// ["text", id, "append"|"replace", text]
 		n := nodes[str(1)]
@@ -384,6 +404,32 @@ func (m *SurfaceMirror) Ancestors(sf *Surface, id string, fn func(n *TSPNode)) {
 		fn(n)
 		id = parents[id]
 	}
+}
+
+// Node returns the node of the id in the surface sid of the image, nil
+// when it has none.
+func (m *SurfaceMirror) Node(sid string, image uint32, id string) *TSPNode {
+	return m.doc.nodes[surfaceKey(&Surface{ID: sid, Image: image})][id]
+}
+
+// eachToast calls fn with each toast in n's tree.
+func eachToast(n *TSPNode, fn func(t *TSPNode)) {
+	if n.Kind == "toast" {
+		fn(n)
+	}
+	for _, c := range n.Children {
+		eachToast(c, fn)
+	}
+}
+
+// Has reports whether the surface of the image has a node of the id.
+func (m *SurfaceMirror) Has(image uint32, id string) bool {
+	for key, sf := range m.surfaces {
+		if sf.Image == image && m.doc.nodes[key][id] != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Version is the version of the surfaces the mirror has.

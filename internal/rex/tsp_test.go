@@ -659,3 +659,31 @@ func TestNodeRevs(t *testing.T) {
 		}
 	}
 }
+
+// A toast is told once: as it comes, and as its text changes; not as omp
+// draws the part of the screen it is in anew with the same text.
+func TestToastHints(t *testing.T) {
+	sf := &Surface{ID: "s1", Root: &TSPNode{ID: "s1", Kind: "col"}}
+	var d tspDoc
+	d.index(sf)
+	for _, c := range []struct{ op, toast string }{
+		{`["add","dock","s1",null,{"id":"dock","k":"col"}]`, ""},
+		{`["add","st","dock",null,{"id":"st","k":"col","c":[{"id":"t1","k":"toast","p":{"text":"Copied","ttl":2400}}]}]`, "t1"},
+		{`["add","st","dock",null,{"id":"st","k":"col","c":[{"id":"t1","k":"toast","p":{"text":"Copied","ttl":2400}}]}]`, ""},
+		{`["set","t1",{"ttl":3000}]`, ""},
+		{`["set","t1",{"text":"Saved"}]`, "t1"},
+		{`["set","t1",{"text":[{"t":"Saved","b":true}]}]`, "t1"},
+		{`["set","t1",{"text":[{"t":"Saved","b":true}]}]`, ""},
+		{`["del","st"]`, ""},
+		{`["add","st","dock",null,{"id":"st","k":"col","c":[{"id":"t1","k":"toast","p":{"text":"Saved"}}]}]`, "t1"},
+	} {
+		name, id, _ := d.apply(sf, json.RawMessage(c.op))
+		got := ""
+		if name == "toast" {
+			got = id
+		}
+		if got != c.toast {
+			t.Errorf("%s told toast %q, want %q", c.op, got, c.toast)
+		}
+	}
+}

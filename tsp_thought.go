@@ -1,0 +1,129 @@
+package main
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"gorex/internal/rex"
+)
+
+// tspThought draws omp's thinking section (omp.thinking, omp.thinking.live)
+// as Tern's chat does, apart from the answer: its heading in italic, quiet,
+// the fold arrow after it, pointing right while folded and down while open,
+// lit under the pointer; the thought itself italic in omp's thinking color,
+// smaller than the answer and set in from it; and a copy button at its
+// right while the pointer is over it.
+func (a *App) tspThought(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) ui.Element {
+	head, body, collapsed := a.tspFold(p, sf, n)
+	size := a.tspMsg(12)
+	thought := k.textMuted
+	if col, ok := a.spanColor(k, "thinkingText"); ok {
+		thought = col
+	}
+	sec := ui.Column(key).FillWidth()
+	showCopy := a.tspRevealing(c, p, sf, n.ID+"#copy", sec.Hovered())
+	sec.Children(func() {
+		h := ui.Row(c.Key("head")).Gap(4).AlignItems(ui.Center).FillWidth().MinHeight(24).Unselectable()
+		ink := k.textMuted
+		if h.Hovered() {
+			ink = k.text
+		}
+		h.Children(func() {
+			label := ui.Row(c.Key("label")).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0)
+			label.Children(func() { a.tspThoughtHead(c, k, t, p, sf, head, size, ink) })
+			if !sf.Closed {
+				open := float32(1)
+				if collapsed {
+					open = 0
+				}
+				s := a.tspText(13)
+				ch := ui.Icon(c.Key("fold"), icon("chevron-down")).Size(s, s).TextColor(ink.Alpha(0.7)).Shrink(0)
+				ch.Rotate(-90 * (1 - ch.Animate("open", open, 260*time.Millisecond)))
+			}
+			ui.Box(c.Key("room")).Grow(1)
+			copyText := ""
+			for _, b := range body {
+				if b.Kind == "md" {
+					copyText, _ = b.Props["text"].(string)
+				}
+			}
+			if copyText != "" {
+				target, d := float32(0), 100*time.Millisecond
+				if showCopy {
+					target, d = 1, 180*time.Millisecond
+				}
+				btn := ui.Box(c.Key("copy")).Size(24, 24).Radius(7).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
+					Cursor(ui.CursorPointer).Tooltip("Copy thought").Label("Copy thought")
+				btn.Opacity(btn.Animate("reveal", target, d))
+				col := k.textMuted
+				if btn.Hovered() {
+					btn.Background(k.text.Alpha(0.06))
+					col = k.text
+				}
+				btn.Children(func() { ui.Icon(c, icon("copy")).Size(14, 14).TextColor(col) })
+				if showCopy && btn.Clicked() {
+					a.services.WriteClipboard(copyText)
+				}
+			}
+		})
+		// The fold follows a click on the heading; the heading lights its
+		// text, not a background, as Tern's.
+		a.tspFoldHead(h, p, sf, n, collapsed)
+		h.Background(ui.Transparent)
+		if collapsed {
+			return
+		}
+		ui.Column(c.Key("body")).FillWidth().MinWidth(0).Padding(0, 0, 0, 16).Margin(4, 0, 2, 0).Italic().
+			Children(func() {
+				was := a.tspThoughtBody
+				a.tspThoughtBody = &tspThoughtLook{color: thought, size: size}
+				for _, ch := range body {
+					a.tspNode(c, k, t, p, sf, ch)
+				}
+				a.tspThoughtBody = was
+			})
+	})
+	return sec
+}
+
+// tspThoughtLook is how a thought's Markdown draws: its color and size.
+type tspThoughtLook struct {
+	color ui.Color
+	size  float32
+}
+
+// tspThoughtHead draws a thinking section's heading: "Thought for 3s", or
+// while it thinks the spinner, "Thinking…", the time and the rate, the
+// words in italic in ink, the time and rate faint.
+func (a *App) tspThoughtHead(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, head *rex.TSPNode, size float32, ink ui.Color) {
+	if head == nil {
+		return
+	}
+	nodes := []*rex.TSPNode{head}
+	if head.Kind == "row" {
+		nodes = head.Children
+	}
+	for _, n := range nodes {
+		switch n.Kind {
+		case "text":
+			text, _ := n.Props["text"].(string)
+			ui.Text(c.Key(n.ID), tspPlain(n.Props["spans"], text)).FontSize(size).Italic().TextColor(ink).SingleLine().MinWidth(0)
+		case "elapsed":
+			age, _ := n.Props["age"].(float64)
+			var stopped *float64
+			if s, ok := n.Props["stopped"].(float64); ok {
+				stopped = &s
+			}
+			secs := a.liveMS(c, p, sf, n.ID, age, stopped) / 1000
+			ui.Text(c.Key(n.ID), elapsedText(secs)).FontSize(size).FontFeatures("tnum").TextColor(k.textFaint).SingleLine().Shrink(0)
+		case "rate":
+			value, _ := n.Props["value"].(float64)
+			unit, _ := n.Props["unit"].(string)
+			ui.Text(c.Key(n.ID), fmt.Sprintf("%.1f %s", value, unit)).FontSize(size).FontFeatures("tnum").TextColor(k.textFaint).SingleLine().Shrink(0)
+		default:
+			a.tspNode(c, k, t, p, sf, n)
+		}
+	}
+}
