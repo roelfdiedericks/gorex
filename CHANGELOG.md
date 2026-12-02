@@ -4,6 +4,34 @@ Each release's version is its heading in this file. The `version` in
 `mygo.json` must match the top heading. Otherwise `make website` refuses
 to build. It also refuses to build a version that is already published.
 
+## 0.1.22
+
+- Programs that ask to be resumed, such as omp, come back after the
+  session server restarts: after a Windows update that replaces the
+  server, after a reboot, or after a crash. GoRex asks first, with a
+  box to resume a program without asking from then on. Settings has
+  the choice (Ask, Always or Never) and the list of programs resumed
+  without asking. The program starts in your shell after its startup
+  files (PowerShell, zsh and bash), with its arguments exactly as it
+  gave them. This uses the Program Resume Protocol (OSC 7577).
+- Your messages to omp show as speech bubbles on the right, as in Tern,
+  with their copy, edit and time row under the bubble.
+- omp's commands show in one rounded box, as in Tern: the command,
+  its output and a footer with its state and time, ringed red when it
+  failed. Its menu switches between the command as written and as run,
+  splits them side by side, and opens the command inspector.
+- Tool headers match Tern: a smaller icon in the tool's state color,
+  the time to a tenth of a second under a minute, and the copy and fold
+  buttons shown under the pointer.
+- omp's thinking shows as in Tern: an italic heading, and the thought
+  smaller and indented, with a copy button.
+- A turn's usage and a message's tools show under the pointer only, as
+  in Tern, and the usage rows use Tern's small monospaced text.
+- omp's toasts show as GoRex's own pop-ups instead of inside the
+  transcript.
+- The working row's time starts again with each turn. Before, it could
+  count on from an earlier turn.
+
 ## 0.1.21
 
 - omp's background work row shares its width between its cards when
