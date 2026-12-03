@@ -63,7 +63,7 @@ CL_VERSION := $(shell sed -n 's/^## \([0-9][^ ]*\).*/\1/p' CHANGELOG.md | head -
 # published. SITE_OWNER is the ISPConfig site's user and group.
 # UPDATE_KEY is the secret key of mygo keygen, which signs updates; the
 # Mac has its own copy, in its mygo configuration directory.
-SITE_PLATFORMS ?= windows/amd64,darwin/arm64,linux/amd64
+SITE_PLATFORMS ?= windows/amd64,darwin/arm64,darwin/amd64,linux/amd64
 SITE_URL       := https://gorex.goclaw.org
 SITE_BUILD     := build/site
 SITE_HOST      ?= root@gorex.goclaw.org

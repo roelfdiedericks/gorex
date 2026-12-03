@@ -6,6 +6,8 @@ to build. It also refuses to build a version that is already published.
 
 ## 0.1.22
 
+- GoRex has an app for Intel Macs as well as Apple silicon, on the
+  download page and on GitHub.
 - Programs that ask to be resumed, such as omp, come back after the
   session server restarts: after a Windows update that replaces the
   server, after a reboot, or after a crash. GoRex asks first, with a

@@ -120,9 +120,10 @@ stage() {
 			cp "$d$lname-setup-$VERSION-amd64.exe" website/updates/
 			cp "$d$lname-setup-$VERSION-amd64.exe" "website/download/$NAME-Setup-amd64.exe"
 			;;
-		darwin-arm64)
-			cp "$d$lname-$VERSION-arm64.dmg" website/updates/
-			cp "$d$lname-$VERSION-arm64.dmg" "website/download/$NAME-arm64.dmg"
+		darwin-arm64 | darwin-amd64)
+			arch=${t#darwin-}
+			cp "$d$lname-$VERSION-$arch.dmg" website/updates/
+			cp "$d$lname-$VERSION-$arch.dmg" "website/download/$NAME-$arch.dmg"
 			;;
 		linux-amd64)
 			cp "${d}install.sh" website/updates/
@@ -176,13 +177,18 @@ github() {
 		[ "$v" = "$VERSION" ] || die "$p: the site has ${v:-no version}, not $VERSION. Publish it first (make publish)."
 		case $t in
 		windows-amd64) files="$lname-setup-$VERSION-amd64.exe" ;;
-		darwin-arm64) files="$lname-$VERSION-arm64.dmg" ;;
+		darwin-arm64 | darwin-amd64) files="$lname-$VERSION-${t#darwin-}.dmg" ;;
 		linux-amd64) files="${lname}_${VERSION}_amd64.deb install.sh" ;;
 		*) files="" ;;
 		esac
 		for f in $files; do
-			[ -f "website/updates/$f" ] || die "website/updates/$f is missing. It comes from make website."
-			cp "website/updates/$f" "$out/"
+			# A platform this build did not make (the site had it) has its
+			# installer on the site.
+			if [ -f "website/updates/$f" ]; then
+				cp "website/updates/$f" "$out/"
+			else
+				curl -fsS -o "$out/$f" "$SITE_URL/updates/$f" || die "$f is neither in website/updates nor on the site. It comes from make website."
+			fi
 		done
 	done
 	(cd "$out" && sha256sum -- * >SHA256SUMS)
@@ -191,7 +197,9 @@ github() {
 
 	tag="v$VERSION"
 	if t=$(git rev-parse -q --verify "refs/tags/$tag^{commit}"); then
-		[ "$t" = "$rel" ] || die "tag $tag is on $t, not on $rel, the release commit of $VERSION"
+		# A build of the version from a later commit, which adds a
+		# platform, keeps the tag where the version was released.
+		[ "$t" = "$rel" ] || git merge-base --is-ancestor "$t" "$rel" || die "tag $tag is on $t, not on $rel or before it, the release commit of $VERSION"
 	else
 		# A plain tag: an annotated one needs the user's identity, which
 		# git can't find from the Makefile's shell on Windows.
