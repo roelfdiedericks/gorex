@@ -129,7 +129,7 @@ func (a *App) tabItem(c *ui.Context, k *colors, i int, t *Tab, width float32) {
 	e.Children(func() {
 		a.tiles(c, k, t)
 		if a.renaming == t {
-			a.renameField(c, t, name)
+			a.renameField(c, k, t, name)
 			return
 		}
 		nameColor, detailColor := k.text, k.textFaint
@@ -157,11 +157,14 @@ func (a *App) tabItem(c *ui.Context, k *colors, i int, t *Tab, width float32) {
 	})
 }
 
-// renameField edits the name of a tab in place: Enter or moving the focus
-// away keeps it, Escape goes back, and an empty name follows the panes
-// again.
-func (a *App) renameField(c *ui.Context, t *Tab, name string) {
-	in := ui.TextInput(c, &a.renameText).Placeholder(name).Grow(1).MinWidth(0).Height(22).FontSize(13).AutoFocus()
+// renameField edits the name of a tab in place, in the label's own font
+// on a tint ringed in the accent color, its text where the label's was:
+// Enter or moving the focus away keeps it, Escape goes back, and an
+// empty name follows the panes again.
+func (a *App) renameField(c *ui.Context, k *colors, t *Tab, name string) {
+	in := ui.TextInputBase(c, &a.renameText).Placeholder(name).Grow(1).MinWidth(0).Height(20).
+		Padding(0, 6).Margin(0, 0, 0, -6).Radius(6).Background(k.pressed).Border(1, k.busy.Alpha(0.6)).
+		FontSize(13.5).FontWeight(500).TextColor(k.text).AutoFocus()
 	done := func(keep bool) {
 		if keep {
 			t.Name = strings.TrimSpace(a.renameText)
