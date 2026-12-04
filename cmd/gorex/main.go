@@ -1,9 +1,9 @@
 // Command gorex is GoRex's console program on Windows, built as gorex.com
-// beside GoRex.exe (make dev; the installer puts it in GoRex's bin, on
-// the PATH). A shell runs gorex.com for `gorex`, before GoRex.exe, as
+// beside gorex.exe (make dev; the installer puts it in GoRex's bin, on
+// the PATH). A shell runs gorex.com for `gorex`, before gorex.exe, as
 // .COM comes before .EXE in PATHEXT: it runs GoRex's commands
 // (internal/cli) itself, with the console a console program has, so the
-// shell waits and gets the exit status, and starts GoRex.exe, the GUI
+// shell waits and gets the exit status, and starts gorex.exe, the GUI
 // program, for anything else, returning at once. This is Visual Studio's
 // devenv.com and devenv.exe.
 package main
@@ -34,7 +34,7 @@ func main() {
 	}
 }
 
-// gui returns GoRex.exe: beside this program, as in make dev's dev, or in
+// gui returns gorex.exe: beside this program, as in make dev's dev, or in
 // the directory above, as the installer's bin is in GoRex's.
 func gui() (string, error) {
 	self, err := os.Executable()
@@ -42,10 +42,10 @@ func gui() (string, error) {
 		return "", err
 	}
 	dir := filepath.Dir(self)
-	for _, p := range []string{filepath.Join(dir, "GoRex.exe"), filepath.Join(dir, "..", "GoRex.exe")} {
+	for _, p := range []string{filepath.Join(dir, "gorex.exe"), filepath.Join(dir, "..", "gorex.exe")} {
 		if _, err := os.Stat(p); err == nil {
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("cannot find GoRex.exe in the folder of %s or in the folder above it", self)
+	return "", fmt.Errorf("cannot find gorex.exe in the folder of %s or in the folder above it", self)
 }

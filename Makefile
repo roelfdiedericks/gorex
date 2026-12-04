@@ -33,12 +33,13 @@ PLATFORM := $(GOOS)-$(GOARCH)
 ICON_SYSO := $(if $(filter windows,$(GOOS)),mygo_windows_$(GOARCH).syso)
 
 # The app's name, version and identifier, from mygo.json, which mygo build
-# links in too.
+# links in too, and the name of its executable.
 json    = $(shell sed -n 's/^ *"$(1)": *"\([^"]*\)".*/\1/p' mygo.json)
 NAME    := $(call json,name)
+EXEC    := $(call json,executable)
 VERSION := $(call json,version)
 IDENT   := $(call json,identifier)
-EXE     := $(DEV)/$(NAME)$(if $(filter windows,$(GOOS)),.exe)
+EXE     := $(DEV)/$(EXEC)$(if $(filter windows,$(GOOS)),.exe)
 LDFLAGS := $(if $(filter windows,$(GOOS)),-H=windowsgui) \
 	-X 'github.com/egoist/mygo.packageName=$(NAME)' \
 	-X 'github.com/egoist/mygo.packageVersion=$(VERSION)' \
@@ -49,7 +50,7 @@ LDFLAGS := $(if $(filter windows,$(GOOS)),-H=windowsgui) \
 CONPTY := resources/windows-amd64/conpty.dll resources/windows-amd64/x64/OpenConsole.exe
 
 # gorex.com, GoRex's console program on Windows (cmd/gorex), which a shell
-# runs for `gorex` before GoRex.exe: beside GoRex.exe in dev, and from
+# runs for `gorex` before gorex.exe: beside gorex.exe in dev, and from
 # resources in the installed app's bin, which the installer puts on the
 # PATH (packaging/installer.nsh).
 CLI_COM := $(if $(filter windows,$(GOOS)),resources/windows-$(GOARCH)/bin/gorex.com)

@@ -1,8 +1,8 @@
 // Package cli is GoRex's commands: what `gorex <command>` does in the
 // terminal it was typed in, rather than opening a window. On Windows,
-// GoRex.exe is a GUI program, which a shell starts without a console;
+// gorex.exe is a GUI program, which a shell starts without a console;
 // gorex.com beside it (cmd/gorex), which the shell runs for `gorex`
-// first, is the same commands as a console program, and starts GoRex.exe
+// first, is the same commands as a console program, and starts gorex.exe
 // for the rest. Elsewhere GoRex runs them itself.
 package cli
 

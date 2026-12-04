@@ -1,6 +1,6 @@
 // Command conpty fetches Microsoft's ConPTY, the one Windows Terminal
 // ships, into resources/windows-amd64, where builds for Windows put it
-// beside GoRex.exe: conpty.dll, and OpenConsole.exe in x64\ as the
+// beside gorex.exe: conpty.dll, and OpenConsole.exe in x64\ as the
 // package lays it out. Run it from the module's root:
 //
 //	go run ./tools/conpty

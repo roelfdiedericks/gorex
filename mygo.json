@@ -1,5 +1,6 @@
 {
   "name": "GoRex",
+  "executable": "gorex",
   "identifier": "dev.gorex.app",
   "version": "0.1.23",
   "copyright": "A replica of Superlogical's Rex, built with MyGo",

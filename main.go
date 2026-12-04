@@ -65,7 +65,7 @@ func main() {
 		}
 	}
 	// A command (internal/cli) runs where it was typed, without a window.
-	// On Windows the shell runs gorex.com for it (cmd/gorex): GoRex.exe,
+	// On Windows the shell runs gorex.com for it (cmd/gorex): gorex.exe,
 	// a GUI program, has no console to write to unless its output goes
 	// through a pipe or to a file.
 	if ran, code := cli.Run(os.Stdout, os.Args[1:], mygo.App.Version()); ran {
