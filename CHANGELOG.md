@@ -4,6 +4,18 @@ Each release's version is its heading in this file. The `version` in
 `mygo.json` must match the top heading. Otherwise `make website` refuses
 to build. It also refuses to build a version that is already published.
 
+## 0.1.24
+
+- The program is now named `gorex` in lowercase on every platform:
+  `gorex.app` on macOS and `gorex.exe` on Windows, as it already was on
+  Linux. The app is still called GoRex in menus, Finder, the Dock and
+  the Start menu. Installed copies update in place and keep their folder.
+- GoRex is built on a newer MyGo (0.11.1 and later), with its fixes and
+  lower power use while idle.
+- Ghostty themes in `~/.config/ghostty/themes` now show in the theme list
+  on Windows too, and a theme's see-through cursor color stays
+  see-through.
+
 ## 0.1.23
 
 - The cursor leaves a short, fading trail when it jumps to another line
