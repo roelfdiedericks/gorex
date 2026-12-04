@@ -102,6 +102,9 @@ type Terminal struct {
 	// Cursor is "block", "bar" or "underline".
 	Cursor string `json:"cursor,omitempty" kind:"look" label:"Cursor" group:"Cursor"`
 	Blink  *bool  `json:"blink,omitempty" kind:"look" label:"Cursor blinks" group:"Cursor"`
+	// Trail has the cursor leave a fading trail as it jumps (MyGo's
+	// terminal.Options.CursorTrail).
+	Trail *bool `json:"trail,omitempty" kind:"look" label:"Cursor trail" group:"Cursor" note:"The cursor leaves a short trail as it jumps to another line or across a line, so the eye finds where it went."`
 	// Scrollback is in lines, for the session's buffer on the server and
 	// the window's: as many at any width (a line of a wider terminal
 	// takes more memory, some 8 bytes a column).
@@ -262,7 +265,7 @@ var builtin = Settings{
 	Appearance: Appearance{Theme: "GoRex", ThemeLight: "GoRex", Tint: "gorex", BackgroundOpacity: new(90), WindowTitle: "host", ScrollbarWidth: 10, ScrollbarMinLength: 48, ScrollbarsAlways: off, ScrollSpeed: 100, SmoothScroll: on},
 	Terminal: Terminal{
 		Font: "JetBrains Mono", Size: defaultFontSize, Weight: 400, LineHeight: 1, Ligatures: on, Thicken: off,
-		Cursor: "block", Blink: on, Scrollback: 10000, Images: 320, CompressScrollback: on, CopyOnSelect: notOnMac, OptionAsAlt: off, Bell: "mark", Identity: "ghostty", StatusNotify: on,
+		Cursor: "block", Blink: on, Trail: on, Scrollback: 10000, Images: 320, CompressScrollback: on, CopyOnSelect: notOnMac, OptionAsAlt: off, Bell: "mark", Identity: "ghostty", StatusNotify: on,
 		CtrlCCopies: onWindows, CtrlVPastes: onWindows, InsertKeys: on, RightClickPastes: onWindows,
 	},
 	OMP: OMP{TSP: on, Size: 13, LineHeight: 1.5, DockWidth: 800, MessageWidth: 960, Spacing: "normal", Motion: on,

@@ -772,6 +772,7 @@ func (a *App) attach(p *Pane, cols, rows int) {
 		BackgroundOpacity: backgroundOpacityOf(&a.eff),
 		Cursor:            cursorOf(&a.eff),
 		NoBlink:           !is(a.eff.Terminal.Blink),
+		CursorTrail:       is(a.eff.Terminal.Trail),
 		// The server's lines and more: a terminal drops whole pages
 		// of its oldest lines, so this one keeps every line the
 		// server's does (windowScrollback).

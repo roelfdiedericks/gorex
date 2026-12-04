@@ -72,6 +72,7 @@ func (a *App) applySettings() {
 			p.term.SetTheme(light, dark)
 			p.term.SetScrollMultiplier(scrollMultiplierOf(&a.eff))
 			p.term.SetSmoothScroll(is(a.eff.Appearance.SmoothScroll))
+			p.term.SetCursorTrail(is(a.eff.Terminal.Trail))
 			p.term.SetCompression(is(a.eff.Terminal.CompressScrollback))
 			p.term.SetBackgroundOpacity(backgroundOpacityOf(&a.eff))
 		}
