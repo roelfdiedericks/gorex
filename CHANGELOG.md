@@ -4,6 +4,14 @@ Each release's version is its heading in this file. The `version` in
 `mygo.json` must match the top heading. Otherwise `make website` refuses
 to build. It also refuses to build a version that is already published.
 
+## 0.1.23
+
+- The cursor leaves a short, fading trail when it jumps to another line
+  or across a line, so you can see where it went. Typing leaves none.
+  You can turn it off in Settings, under Terminal, Cursor trail.
+- Renaming a tab shows the name in the tab's own font, on a tinted field
+  with a colored ring, instead of a dark box that cut the name off.
+
 ## 0.1.22
 
 - GoRex has an app for Intel Macs as well as Apple silicon, on the
