@@ -1782,12 +1782,14 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 				a.tspKeys(c, k, hint)
 			}
 		})
-		// In a list, a click selects the item and a double click
-		// activates it, as the keys do.
+		// In a list, a click selects the item, and a double click or a
+		// click on the item already selected activates it, as Enter
+		// does; as in a picker. The two clicks of a double click mostly
+		// come in frames of their own, which Clicks alone does not join.
 		if a.tspList != "" && !sf.Closed {
 			if clicks := item.Clicks(); clicks > 0 {
 				ev := "select"
-				if clicks > 1 {
+				if clicks > 1 || selected || item.DoubleClicked() {
 					ev = "activate"
 				}
 				a.surfacePressed(t, p)
