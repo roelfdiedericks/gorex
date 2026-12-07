@@ -4,6 +4,30 @@ Each release's version is its heading in this file. The `version` in
 `mygo.json` must match the top heading. Otherwise `make website` refuses
 to build. It also refuses to build a version that is already published.
 
+## 0.1.25
+
+- Files that are not text open in a hex view: each row shows its offset,
+  16 bytes in hex and the same bytes as text. Choose rows and press
+  Ctrl+C to copy them, or right-click to copy just the bytes. Ctrl+G
+  goes to an offset. A text file's header has a Hex button to show its
+  bytes too, line endings included.
+- Any file now opens from a link in omp or a preview: text in the
+  editor, anything else in hex. Files such as linker scripts (`.ld`) no
+  longer say GoRex can't open them.
+- A command's output in omp shows its last 10 lines, the top one faded,
+  as in Tern. Expand shows all of it and Collapse shortens it again.
+  Long output of a tool run from a command, such as an MCP tool, is
+  shortened the same way.
+- Expanding or collapsing output in a long omp conversation no longer
+  makes the pane flicker until you scroll.
+- omp's usage view, model picker, jobs list and branch tree look as they
+  do in Tern, and queued messages show their text in full.
+- A double click, or a click on the item already chosen, opens an item in
+  omp's lists.
+- A session server started from Windows Terminal no longer gives every
+  pane the same Windows Terminal id, so programs that tell terminals
+  apart by it, such as `omp -c`, no longer mix up panes.
+
 ## 0.1.24
 
 - The program is now named `gorex` in lowercase on every platform:
