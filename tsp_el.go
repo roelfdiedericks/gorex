@@ -1108,7 +1108,14 @@ func (a *App) elRun(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, 
 		}
 		return
 	}
-	row := ui.Row(c).Wrap().AlignItems(ui.Baseline)
+	// A nowrap or pre block keeps its run on one line, as Tern's
+	// session-graph rows do, clipped rather than wrapped.
+	row := ui.Row(c).AlignItems(ui.Baseline)
+	switch st.whiteSpace {
+	case "nowrap", "pre":
+	default:
+		row.Wrap()
+	}
 	if st.hasTextAlign {
 		row.Justify(st.textAlign)
 	}
@@ -1443,7 +1450,13 @@ func elBoxStyle(e ui.Element, st *elStyle) {
 		}
 	}
 	if st.radius != [4]float32{} {
-		e.Radius(st.radius[0], st.radius[1], st.radius[2], st.radius[3])
+		r := st.radius
+		for i, pct := range st.radiusPct {
+			if pct {
+				r[i] = elPctRadius(st, r[i])
+			}
+		}
+		e.Radius(r[0], r[1], r[2], r[3])
 	}
 	if st.bg.A > 0 {
 		e.Background(st.bg)
@@ -1622,4 +1635,18 @@ func elCollapse(s string, newlines bool) string {
 		}
 	}
 	return b.String()
+}
+
+// elPctRadius resolves a percentage corner radius: of the element's
+// smaller side when its width and height are px, as a 50% circle of
+// 14px is 7px; else 50% or more rounds it fully, as the renderer fits
+// a radius too big for its box to a circle or pill, and less is dropped.
+func elPctRadius(st *elStyle, pct float32) float32 {
+	if w, h := st.width, st.height; w.set && h.set && !w.pct && !h.pct && !w.auto && !h.auto {
+		return pct / 100 * min(w.v, h.v)
+	}
+	if pct >= 50 {
+		return 1e4
+	}
+	return 0
 }

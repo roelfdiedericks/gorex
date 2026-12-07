@@ -1132,6 +1132,7 @@ type elStyle struct {
 	pad, margin                           [4]cssLen
 	width, height, minW, minH, maxW, maxH cssLen
 	radius                                [4]float32
+	radiusPct                             [4]bool
 	bg                                    ui.Color
 	borderW                               [4]float32
 	borderOn                              [4]bool
@@ -1457,18 +1458,20 @@ func (st *elStyle) apply(prop, val string, ps *elStyle, env *cssEnv) {
 		default:
 			return
 		}
+		var pct [4]bool
 		for i, s := range f {
 			l, ok := length(s)
-			if !ok || l.pct {
+			if !ok {
 				return
 			}
-			r[i] = l.v
+			r[i], pct[i] = l.v, l.pct
 		}
-		st.radius = r
+		st.radius, st.radiusPct = r, pct
 	case "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius":
 		if f := cssFields(kw); len(f) > 0 {
-			if l, ok := length(f[0]); ok && !l.pct {
-				st.radius[map[string]int{"border-top-left-radius": 0, "border-top-right-radius": 1, "border-bottom-right-radius": 2, "border-bottom-left-radius": 3}[prop]] = l.v
+			if l, ok := length(f[0]); ok {
+				i := map[string]int{"border-top-left-radius": 0, "border-top-right-radius": 1, "border-bottom-right-radius": 2, "border-bottom-left-radius": 3}[prop]
+				st.radius[i], st.radiusPct[i] = l.v, l.pct
 			}
 		}
 	case "background", "background-color":
@@ -1669,7 +1672,7 @@ func (st *elStyle) copyProp(prop string, src *elStyle) {
 	default:
 		if strings.HasPrefix(prop, "border") {
 			if strings.Contains(prop, "radius") {
-				st.radius = src.radius
+				st.radius, st.radiusPct = src.radius, src.radiusPct
 			} else {
 				st.borderW, st.borderOn, st.borderC, st.borderCur = src.borderW, src.borderOn, src.borderC, src.borderCur
 			}

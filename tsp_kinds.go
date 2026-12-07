@@ -14,11 +14,17 @@ import (
 // tspTabs draws a tab strip: its tabs over a hairline, the active one
 // underlined in the accent. The active tab is the program's: a click
 // sends select with the tab's id, and the strip changes when the
-// program says so.
-func (a *App) tspTabs(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *rex.Surface, n *rex.TSPNode) ui.Element {
+// program says so. In a row (inRow) it takes its tabs' width, beside
+// what else the row holds, as Tern's; else the width it is given.
+func (a *App) tspTabs(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *rex.Surface, n *rex.TSPNode, inRow bool) ui.Element {
 	items, _ := n.Props["items"].([]any)
 	active, _ := n.Props["active"].(string)
-	strip := ui.Column(key).FillWidth()
+	strip := ui.Column(key)
+	if inRow {
+		strip.Shrink(0)
+	} else {
+		strip.FillWidth()
+	}
 	strip.Children(func() {
 		row := ui.Row(c).FillWidth().Clip().Unselectable()
 		row.Children(func() {

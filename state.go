@@ -358,6 +358,9 @@ type App struct {
 	// tspUsageRow tells that omp's usage line under an answer is being
 	// drawn, whose texts are small and faint.
 	tspUsageRow bool
+	// tspJobsEmpty tells that omp's empty jobs sheet is being drawn,
+	// whose icon sits in a tile, as Tern's.
+	tspJobsEmpty bool
 	// tspList and tspSelected are the list being drawn and its selected
 	// item; tspOverlays the overlays of the surface being drawn, which
 	// float over it after it.

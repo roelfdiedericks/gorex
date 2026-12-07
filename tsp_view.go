@@ -1210,15 +1210,36 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		case role == "omp.tray.tail":
 			// A peeked subagent's last tools, a line each, close.
 			col.FillWidth().Gap(1)
+		case role == "omp.usage.stat":
+			// A figure of the usage sheet's card: a quarter of it, as
+			// Tern's.
+			col.Grow(1).Basis(0).MinWidth(0).Gap(3).Padding(0, 18)
+		case role == "omp.jobs.empty":
+			// The jobs sheet without jobs: its icon, title and note
+			// centered, well clear of the edges, as Tern's.
+			col.FillWidth().AlignItems(ui.Center).Gap(6).Padding(52, 24, 48, 24)
 		case tspFlexed(n):
 			// Sized by its row (tspFlex), as a pane beside another.
 		default:
-			col.FillWidth()
+			// A column in a row takes its content's width, as a row in
+			// a row does: filling it would leave its siblings none.
+			if !inRow {
+				col.FillWidth()
+			}
 		}
 		if sheet != nil && sheet.path[n.ID] {
 			// Between a sheet and its row of panes: as tall as the sheet
 			// leaves it.
 			col.Grow(1).MinHeight(0)
+		}
+		if role == "omp.jobs.empty" {
+			el = col.Children(func() {
+				was := a.tspJobsEmpty
+				a.tspJobsEmpty = true
+				children()
+				a.tspJobsEmpty = was
+			})
+			break
 		}
 		if role == "omp.assistant" || role == "omp.assistant.rewound" {
 			// Its turn footer shows while the pointer is over the
@@ -1291,6 +1312,11 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		case role == "omp.usage.turn":
 			// A request's usage under its answer: one line, as Tern's.
 			row.FillWidth().MinHeight(20)
+		case role == "omp.usage.stats":
+			// The usage sheet's figures: a card of equal cells side by
+			// side, as Tern's.
+			row.FillWidth().Gap(0).Padding(14, 0).Radius(12).Background(k.text.Alpha(0.03)).
+				Border(1, k.panelBorder).AlignItems(ui.Stretch)
 		case role == "omp.turn.usage" || role == "omp.user.tools":
 			// An answer's footer and a message's tools, as Tern's: kept
 			// in their place but unseen until the pointer is over their
@@ -1351,7 +1377,7 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			}
 		}
 		a.tspInRow = true
-		if wrap, _ := n.Props["wrap"].(bool); wrap {
+		if wrap, _ := n.Props["wrap"].(bool); wrap && role != "omp.usage.stats" {
 			row.Wrap()
 		}
 		switch justify, _ := n.Props["justify"].(string); justify {
@@ -1396,6 +1422,15 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 				for i, ch := range n.Children {
 					if e := a.tspNode(c, k, t, p, sf, ch); i < len(n.Children)-1 {
 						e.Margin(0, 6, 0, 0)
+					}
+				}
+			})
+		case "omp.usage.stats":
+			// A line between the figures, as Tern's.
+			el = row.Children(func() {
+				for i, ch := range n.Children {
+					if e := a.tspNode(c, k, t, p, sf, ch); i > 0 {
+						e.BorderWidth(0, 0, 0, 1).BorderColor(k.panelBorder)
 					}
 				}
 			})
@@ -1636,6 +1671,25 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 				}
 			}
 			el = ui.RichText(c, sp...)
+		case role == "omp.usage.stat.value":
+			// A usage figure, as Tern's: large, its dim parts small.
+			sp := []ui.Span{{Text: text, Color: k.text}}
+			if isSpans {
+				sp, _ = a.tspSpans(k, spans, 22, false)
+			}
+			for i := range sp {
+				if sp[i].Color == k.text {
+					sp[i].Size, sp[i].Weight, sp[i].Font = a.tspText(22), 550, a.tspLook().font
+				} else {
+					sp[i].Size, sp[i].Weight, sp[i].Color = a.tspText(13), 400, k.textMuted
+				}
+			}
+			el = ui.RichText(c, sp...).SingleLine()
+		case role == "omp.jobs.empty.title":
+			el = ui.Text(c, tspPlain(n.Props["spans"], text)).FontSize(a.tspText(14)).FontWeight(550).TextColor(k.text)
+		case role == "omp.jobs.empty.note":
+			el = ui.Text(c, tspPlain(n.Props["spans"], text)).FontSize(a.tspText(12.5)).LineHeight(1.5).
+				TextColor(k.textMuted).TextAlign(ui.Center).MaxWidth(340)
 		case isSpans && toned:
 			sp, _ := a.tspSpans(k, spans, spanSize, false)
 			for i := range sp {
@@ -2007,6 +2061,12 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		el = a.tspKeys(c.Key(n.ID), k, keys)
 	case "icon":
 		name, _ := n.Props["name"].(string)
+		if a.tspJobsEmpty {
+			// The empty jobs sheet's icon, in a faint tile, as Tern's.
+			el = ui.Box(c.Key(n.ID)).Size(44, 44).Radius(12).Background(k.text.Alpha(0.05)).Center().Margin(0, 0, 10, 0).
+				Children(func() { a.tspIcon(c, k, name).Size(20, 20).TextColor(k.textMuted) })
+			break
+		}
 		el = a.tspIcon(c.Key(n.ID), k, name)
 		if tone, _ := n.Props["tone"].(string); tone != "" {
 			if col, ok := a.spanColor(k, tone); ok {
@@ -2081,7 +2141,7 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 	case "media":
 		el = a.tspMedia(c, key, k, p, n)
 	case "tabs":
-		el = a.tspTabs(c, key, k, p, sf, n)
+		el = a.tspTabs(c, key, k, p, sf, n, inRow)
 	case "effort":
 		el = a.tspEffort(c, key, k, sf, n)
 	case "shimmer":
@@ -2823,7 +2883,7 @@ var tspIcons = map[string]string{
 // the name (omp's symbol names and common words), as its book lists them.
 var tspIconAliases = map[string]string{
 	"success": "check", "done": "check", "error": "x", "failed": "x", "warning": "warn", "pending": "clock",
-	"running": "activity", "aborted": "stop", "cancelled": "stop", "disabled": "minus", "model": "sparkle",
+	"running": "activity", "jobs": "activity", "aborted": "stop", "cancelled": "stop", "disabled": "minus", "model": "sparkle",
 	"plan": "list", "goal": "pin", "loop": "redo", "git": "branch", "pr": "merge", "tokens": "hash",
 	"speculation": "selection", "compaction": "wand", "context": "layers", "cost": "hash", "time": "clock",
 	"context.speculation": "selection", "context.compaction": "wand",
@@ -3232,6 +3292,11 @@ type tspSheetLayout struct {
 // one of which sizes itself in the row (grow or basis), as a list beside
 // a reader: nil for none.
 func tspPaneSheet(ov *rex.TSPNode) *tspSheetLayout {
+	// omp's usage sheet is one padded scrolling body, as Tern's; its
+	// provider rows' growing quota column is not a pane.
+	if role, _ := ov.Props["role"].(string); role == "omp.overlay.usage" {
+		return nil
+	}
 	var path []string
 	var find func(n *rex.TSPNode) *tspSheetLayout
 	find = func(n *rex.TSPNode) *tspSheetLayout {
@@ -3391,8 +3456,9 @@ func tspOverlayDown(above bool, below, aboveRoom, h float32) bool {
 
 // tspChart draws a chart: a bars chart as a bar for each point of its
 // series, labeled, scaled to its domain; a spark as a row of thin bars
-// (tspSpark); a heatmap as a grid of cells shaded by intensity; the
-// summary under it.
+// (tspSpark); a heatmap as a grid of cells shaded by intensity, its
+// month labels over their weeks; the summary under it, unless it has
+// month labels, as Tern hides it then.
 func (a *App) tspChart(c *ui.Context, k *colors, key *ui.Context, n *rex.TSPNode) ui.Element {
 	kind, _ := n.Props["kind"].(string)
 	if kind == "spark" {
@@ -3400,6 +3466,7 @@ func (a *App) tspChart(c *ui.Context, k *colors, key *ui.Context, n *rex.TSPNode
 	}
 	chart := ui.Column(key).Gap(3).FillWidth()
 	chart.Children(func() {
+		cols, _ := n.Props["cols"].([]any)
 		if kind == "bars" {
 			// As Tern draws it: one bar per point, side by side across
 			// the row, at most 24 DIPs wide, 2, 4 or 8 lines tall by
@@ -3454,6 +3521,23 @@ func (a *App) tspChart(c *ui.Context, k *colors, key *ui.Context, n *rex.TSPNode
 		} else {
 			cells, _ := n.Props["cells"].([]any)
 			labels, _ := n.Props["rows"].([]any)
+			if len(cols) > 0 {
+				// The months over the weeks they start: a cell and its
+				// gap a week, after the rows' labels.
+				gutter := float32(0)
+				if len(labels) > 0 {
+					gutter = 62
+				}
+				ui.Box(c.Key("months")).FillWidth().Height(16).Children(func() {
+					for i, m := range cols {
+						m, _ := m.(map[string]any)
+						at, _ := m["at"].(float64)
+						l, _ := m["label"].(string)
+						ui.Text(c.Key(i), l).FontSize(a.tspText(11)).TextColor(k.textMuted).NoWrap().
+							Absolute().Left(gutter + float32(at)*14).Top(0)
+					}
+				})
+			}
 			for i, r := range cells {
 				r, _ := r.([]any)
 				row := ui.Row(c.Key(i)).Gap(2).AlignItems(ui.Center)
@@ -3471,7 +3555,7 @@ func (a *App) tspChart(c *ui.Context, k *colors, key *ui.Context, n *rex.TSPNode
 				})
 			}
 		}
-		if s := n.Props["summary"]; s != nil {
+		if s := n.Props["summary"]; s != nil && len(cols) == 0 {
 			a.tspRich(c, k, s, 12, false).TextColor(k.textMuted)
 		}
 	})

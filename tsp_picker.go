@@ -81,10 +81,15 @@ func (a *App) tspPicker(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surfa
 							chosen = i
 						}
 					}
-					seg := ui.Segmented(c.Key("tabs"), &chosen, labels...).Label("View").AlignSelf(ui.Start)
-					if seg.Changed() {
-						act("tab", ids[chosen])
-					}
+					// The strip clips inside the list pane and scrolls sideways
+					// without bars, as Tern's .pk-tabs; the segmented keeps its
+					// full width so its track wraps every tab.
+					ui.ScrollHorizontal(c.Key("tabstrip")).FillWidth().Shrink(0).Scrollbars(false).Children(func() {
+						seg := ui.Segmented(c.Key("tabs"), &chosen, labels...).Label("View").AlignSelf(ui.Start).Shrink(0)
+						if seg.Changed() {
+							act("tab", ids[chosen])
+						}
+					})
 				}
 				a.tspPickerList(c, k, t, p, sf, n, send, act)
 				if preview, _ := pr["preview"].(string); preview == "below" && len(n.Children) > 0 {
@@ -398,15 +403,19 @@ func (a *App) tspPickerRow(c *ui.Context, k *colors, it map[string]any, layout s
 		}
 		text := ui.Column(c).Gap(1).Grow(1).MinWidth(0)
 		text.Children(func() {
-			line := ui.Row(c).Gap(6).AlignItems(ui.Baseline).MinWidth(0)
+			// Cut at its edge, as Tern's: chips past the room do not run
+			// over the columns after it.
+			line := ui.Row(c).Gap(6).AlignItems(ui.Baseline).MinWidth(0).Clip()
 			line.Children(func() {
 				mono, _ := it["mono"].(bool)
-				a.tspPickerLabel(c, k, it["label"], mono, hits).SingleLine().Shrink(1)
+				// The name keeps its width and the description takes what is
+				// left, as Tern's .pk-label and .pk-detail.
+				a.tspPickerLabel(c, k, it["label"], mono, hits).SingleLine().Shrink(0).MaxWidthPercent(100)
 				if current {
 					ui.Text(c, "●").FontSize(a.tspText(10)).TextColor(k.busy)
 				}
 				if d := it["detail"]; d != nil && layout != "cards" {
-					a.tspRich(c, k, d, 12, false).TextColor(k.textMuted).SingleLine().Shrink(1)
+					a.tspRich(c, k, d, 12, false).TextColor(k.textMuted).SingleLine().Grow(1).Basis(0).MinWidth(0)
 				}
 				a.tspChips(c, k, it["badges"])
 				if chips, _ := it["chips"].([]any); len(chips) > 0 {
