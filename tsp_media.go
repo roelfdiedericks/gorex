@@ -160,7 +160,7 @@ func (a *App) tspMedia(c *ui.Context, key *ui.Context, k *colors, p *Pane, n *re
 	if f.err != "" {
 		detail += " · " + f.err
 	}
-	return a.mediaCard(c, key, k, p, file, kind, detail, f.err != "", rev == "" && mediaOpenable(file) && !a.bind.noFiles())
+	return a.mediaCard(c, key, k, p, file, kind, detail, f.err != "", rev == "" && !a.bind.noFiles())
 }
 
 // mediaCard draws a pane's file as a card: its kind's glyph (a warning
@@ -436,15 +436,11 @@ func mediaDecode(data []byte) (*ui.Bitmap, error) {
 // openPaneFile shows a file of a pane's host, absolute or under the
 // pane's working directory, in an editor tab: pictures in GoRex's viewer
 // page and PDF, HTML, video and audio in the engine's (View), text and
-// code in the editor; for another file it says GoRex can't show it. The
-// tab is the first editor tab, else a new one in the file's folder. It
-// returns the view showing the file, nil for none.
+// code in the editor, and any other file in hex. The tab is the first
+// editor tab, else a new one in the file's folder. It returns the view
+// showing the file, nil for none.
 func (a *App) openPaneFile(p *Pane, path string) *fileView {
 	file := mediaPath(p, path)
-	if !mediaOpenable(file) {
-		a.toast(ui.Toast{Title: "Can't show " + baseName(file), Description: "GoRex's viewer and editor can't open this kind of file.", Timeout: 4 * time.Second})
-		return nil
-	}
 	var tab *Tab
 	for i, t := range a.tabs {
 		if t.Kind == paneEditor {
@@ -463,12 +459,6 @@ func (a *App) openPaneFile(p *Pane, path string) *fileView {
 		return np.edit
 	}
 	return nil
-}
-
-// mediaOpenable reports whether GoRex's editor tab shows a file: in
-// View (pictures, PDF, video, audio, HTML) or as text.
-func mediaOpenable(file string) bool {
-	return viewable(file) != "" || textLike(file)
 }
 
 // mediaPath is where a media node's file is on the pane's host: an

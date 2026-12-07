@@ -171,6 +171,14 @@ func (a *App) fileHeader(c *ui.Context, k *colors, e *fileView, h *fileHost) {
 					h.take()
 					a.toggleChanges(e)
 				}
+				hex := textButton(c, k, "Hex").Tooltip("Show the file's bytes in hex")
+				if e.mode == modeHex {
+					hex.Background(k.pressed).Tooltip("Show the editor")
+				}
+				if hex.Clicked() {
+					h.take()
+					a.toggleHex(e)
+				}
 				if isMarkdown(e.path) {
 					previewing := e.mode == modePreview || e.mode == modeNative
 					if previewing {
@@ -231,6 +239,9 @@ func (a *App) fileHeader(c *ui.Context, k *colors, e *fileView, h *fileHost) {
 
 func langName(e *fileView) string {
 	if e.buf == nil {
+		if e.mode == modeHex && e.data != nil {
+			return "Binary"
+		}
 		return ""
 	}
 	if l := e.buf.Language(); l != nil {
@@ -247,6 +258,10 @@ func (a *App) fileBody(c *ui.Context, k *colors, e *fileView, h *fileHost) {
 	col.Children(func() {
 		if e.mode == modeView {
 			a.viewBody(c, k, e, h)
+			return
+		}
+		if e.mode == modeHex && e.data != nil && !e.loading && e.err == "" {
+			a.hexBody(c, k, e, h)
 			return
 		}
 		switch {

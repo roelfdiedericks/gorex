@@ -242,10 +242,6 @@ func fileHow(how string) string {
 // of the one it shows, and returns its view; nil when it can't.
 func (a *App) openPeek(p *Pane, path string) *fileView {
 	file := mediaPath(p, path)
-	if !mediaOpenable(file) {
-		a.toast(ui.Toast{Title: "Can't show " + baseName(file), Description: "GoRex's viewer and editor can't open this kind of file.", Timeout: 4 * time.Second})
-		return nil
-	}
 	if a.bind.noFiles() {
 		a.toast(ui.Toast{ID: "plain/editor", Title: "Can't show " + baseName(file), Description: a.noFilesReason() + ".", Timeout: 4 * time.Second})
 		return nil

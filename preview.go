@@ -617,11 +617,11 @@ func (a *App) followLink(e *fileView, raw string) {
 	a.openHostPath(e, target, u.Fragment)
 }
 
-// openHostPath opens a path of the host's from a preview: a folder or a
-// Markdown or text file as the place showing the view does (an editor
-// tab: its browser, its editor, with Markdown in Preview), anything else
-// in the page itself when the engine shows it, else a toast says it
-// can't.
+// openHostPath opens a path of the host's from a preview: a folder in the
+// browser of the place showing the view, a file the engine shows in the
+// page itself when it shows the page, and any other file as the place
+// opens it (an editor tab: Markdown in Preview, text in the editor,
+// anything else in hex).
 func (a *App) openHostPath(e *fileView, target, fragment string) {
 	client := a.client
 	if client == nil {
@@ -643,28 +643,13 @@ func (a *App) openHostPath(e *fileView, target, fragment string) {
 				// The engine shows it in the page; Back or Escape returns.
 				a.showInPage(e.preview, target)
 				a.changed()
-			case viewable(target) != "" || isMarkdown(target) || textLike(target):
+			default:
 				if h.open != nil {
 					h.open(target, fragment)
 				}
-			default:
-				a.toast(ui.Toast{Title: "Can't show " + baseName(target), Description: "The preview can't show this kind of file.", Timeout: 4 * time.Second})
 			}
 		})
 	}()
-}
-
-// textLike reports whether a file is one the editor opens from a link:
-// a language the editor knows, or a plain text extension.
-func textLike(name string) bool {
-	if editorLanguage(name) {
-		return true
-	}
-	switch strings.ToLower(path.Ext(strings.ReplaceAll(name, `\`, "/"))) {
-	case ".txt", ".text", ".log", ".cfg", ".conf", ".ini", ".env", ".csv", ".rst", ".adoc", "":
-		return true
-	}
-	return false
 }
 
 // previewWhenLoaded puts a view into the setting's preview once its file
@@ -718,7 +703,3 @@ func previewSettled(e *fileView) bool {
 	pv := e.preview
 	return pv != nil && pv.web != nil && pv.loaded && !pv.due && !pv.busy && e.buf != nil && pv.version == e.buf.Version() && pv.path == e.path
 }
-
-// editorLanguage reports whether the editor knows a language for a file
-// name.
-func editorLanguage(name string) bool { return editor.LanguageFor(name) != nil }

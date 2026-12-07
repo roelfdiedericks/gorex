@@ -26,9 +26,6 @@ func TestPreviewURLs(t *testing.T) {
 	if !isMarkdown(`C:\x\README.md`) || !isMarkdown("/x/notes.markdown") || isMarkdown("/x/main.go") {
 		t.Error("isMarkdown")
 	}
-	if !textLike("/x/main.go") || !textLike("/x/notes.txt") || textLike("/x/pic.png") {
-		t.Error("textLike")
-	}
 }
 
 // TestHostTarget: a link or image of a Markdown file names the host's path

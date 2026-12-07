@@ -97,6 +97,10 @@ type fileView struct {
 	loading  bool
 	err      string
 	tooLarge bool
+	// data is the file as last read or saved, which the hex view shows,
+	// and hex that view's state (hex_view.go).
+	data []byte
+	hex  *hexView
 	// elsewhere notes that another window closed this pane's place in
 	// the layout while it had unsaved changes.
 	elsewhere bool
@@ -291,9 +295,11 @@ func (a *App) loadFile(e *fileView, max int64) {
 				return
 			}
 			if !utf8.Valid(fd.Data) || bytes.IndexByte(fd.Data[:min(len(fd.Data), 8000)], 0) >= 0 {
-				e.err = baseName(path) + " is not a text file."
+				a.setFileBytes(e, fd.Data)
+				e.modTime = fd.ModTime
 				return
 			}
+			e.data = fd.Data
 			a.setFileText(e, string(fd.Data), fd.ModTime)
 		})
 	}()
@@ -424,7 +430,7 @@ func (a *App) writeFile(e *fileView, ifMod time.Time) {
 				a.toast(ui.Toast{ID: "save/" + path, Title: "Couldn't save " + baseName(path), Description: err.Error(), Type: "error"})
 				return
 			}
-			e.modTime = mod
+			e.modTime, e.data = mod, data
 			if e.buf == buf && string(data) == buf.String() {
 				buf.MarkSaved()
 				e.base.Reset(string(data))
@@ -870,7 +876,7 @@ func (a *App) dirChanged(dir string) {
 func (a *App) checkFile(e *fileView) {
 	client := a.client
 	view := e.mode == modeView
-	if client == nil || e.loading || e.buf == nil && !view {
+	if client == nil || e.loading || e.buf == nil && e.data == nil && !view {
 		return
 	}
 	path, had := e.path, e.modTime
