@@ -212,6 +212,7 @@ func (a *App) tspShell(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *r
 					p.codeMore = map[string]bool{}
 				}
 				p.codeMore[id] = !open
+				a.tspResized(p, sf, n.ID)
 				a.changed()
 			}
 		}

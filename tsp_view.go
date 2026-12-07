@@ -2282,6 +2282,7 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 						p.codeMore = map[string]bool{}
 					}
 					p.codeMore[moreID] = !open
+					a.tspResized(p, sf, n.ID)
 					a.changed()
 				}
 			})
@@ -3777,6 +3778,7 @@ func (a *App) tspCodeBlock(c *ui.Context, key *ui.Context, k *colors, p *Pane, s
 					p.codeMore = map[string]bool{}
 				}
 				p.codeMore[fmt.Sprintf("%d/%s", sf.Image, n.ID)] = !open
+				a.tspResized(p, sf, n.ID)
 			}
 		}
 	})

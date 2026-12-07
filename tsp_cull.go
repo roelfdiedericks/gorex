@@ -198,6 +198,16 @@ func (cu *tspCulling) far(e *tspSizedNode) float32 {
 	return max(cu.top-(y+e.h), y-cu.bottom, 0)
 }
 
+// tspResized tells the culling that the node id of sf changed its height
+// by the user's hand (an Expand, a Show more), which the program does not
+// see: the list's children over it are drawn whole and measured again,
+// as when the program changes them. Kept, their old measure would stand
+// for the node drawn as it is now, which draws it in one frame and space
+// in the next, on and on.
+func (a *App) tspResized(p *Pane, sf *rex.Surface, id string) {
+	p.mirror.Ancestors(sf, id, func(n *rex.TSPNode) { delete(p.tspSized, tspCullKey{sf.Image, n.ID}) })
+}
+
 // tspCulledChildren draws a long list's children: those measured as they
 // are, far from the view, as space of their height.
 func (a *App) tspCulledChildren(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) {
