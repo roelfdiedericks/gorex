@@ -1161,6 +1161,9 @@ type elStyle struct {
 	strike       bool
 	tc           ui.Color
 	vars         *cssVars
+	// ellipsis is text-overflow: ellipsis, which is not inherited: the
+	// block's one-line run ends in "…" (elRun).
+	ellipsis bool
 	// collapsedTop, when set, is the top margin left after collapsing
 	// with the block before it (elFlow).
 	collapsedTop    float32
@@ -1587,6 +1590,8 @@ func (st *elStyle) apply(prop, val string, ps *elStyle, env *cssEnv) {
 		}
 	case "white-space":
 		st.whiteSpace = kw
+	case "text-overflow":
+		st.ellipsis = kw == "ellipsis"
 	case "text-transform":
 		st.transform = kw
 	case "list-style-type":

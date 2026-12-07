@@ -902,6 +902,10 @@ func (a *App) elBox(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane, 
 	}
 	elBoxStyle(box, st)
 	elTextStyle(box, st)
+	if a.elCut {
+		// An item of a run cut with an ellipsis (elRun): it may shrink.
+		box.MinWidth(0)
+	}
 	label := tag == "label"
 	head := a.tspHead
 	if label {
@@ -1109,16 +1113,24 @@ func (a *App) elRun(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, 
 		return
 	}
 	// A nowrap or pre block keeps its run on one line, as Tern's
-	// session-graph rows do, clipped rather than wrapped.
+	// session-graph rows do, clipped rather than wrapped; with
+	// text-overflow: ellipsis its items shrink and end in "…".
 	row := ui.Row(c).AlignItems(ui.Baseline)
+	cut := false
 	switch st.whiteSpace {
 	case "nowrap", "pre":
+		cut = st.ellipsis
 	default:
 		row.Wrap()
+	}
+	if cut {
+		row.MinWidth(0)
 	}
 	if st.hasTextAlign {
 		row.Justify(st.textAlign)
 	}
+	wasCut := a.elCut
+	a.elCut = cut
 	row.Children(func() {
 		for x := i; x < j; x++ {
 			if x > 0 {
@@ -1128,6 +1140,7 @@ func (a *App) elRun(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, 
 			}
 		}
 	})
+	a.elCut = wasCut
 }
 
 // elRich draws spans as a paragraph of a style: aligned, spaced and
@@ -1137,7 +1150,12 @@ func (a *App) elRich(c *ui.Context, st *elStyle, spans []ui.Span) {
 	elTextStyle(rt, st)
 	switch st.whiteSpace {
 	case "nowrap", "pre":
-		rt.NoWrap()
+		if a.elCut {
+			// In a run cut with an ellipsis: one line, ending in "…".
+			rt.SingleLine().MinWidth(0)
+		} else {
+			rt.NoWrap()
+		}
 	}
 	if !a.tspHead {
 		rt.Selectable()

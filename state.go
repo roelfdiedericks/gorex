@@ -352,6 +352,10 @@ type App struct {
 	// tspHead tells that a surface's head slot is being drawn, whose
 	// text is not selectable: a click on it folds.
 	tspHead bool
+	// elCut tells that the items of a one-line run whose block cuts its
+	// text with an ellipsis (text-overflow) are being drawn: they shrink
+	// and end in "…" where the block is too narrow (tsp_el.go elRun).
+	elCut bool
 	// tspJobRow tells that a job widget's bar or meter row is being
 	// drawn, whose label is small (trayText's job widget roles).
 	tspJobRow bool

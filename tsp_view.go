@@ -1317,6 +1317,9 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			// side, as Tern's.
 			row.FillWidth().Gap(0).Padding(14, 0).Radius(12).Background(k.text.Alpha(0.03)).
 				Border(1, k.panelBorder).AlignItems(ui.Stretch)
+		case role == "omp.usage.window":
+			// A quota's line, at least 28 DIPs tall, as Tern's.
+			row.FillWidth().MinHeight(28)
 		case role == "omp.turn.usage" || role == "omp.user.tools":
 			// An answer's footer and a message's tools, as Tern's: kept
 			// in their place but unseen until the pointer is over their
@@ -1431,6 +1434,25 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 				for i, ch := range n.Children {
 					if e := a.tspNode(c, k, t, p, sf, ch); i > 0 {
 						e.BorderWidth(0, 0, 0, 1).BorderColor(k.panelBorder)
+					}
+				}
+			})
+		case "omp.usage.window":
+			// A quota's line in Tern's columns: its name and its meter
+			// share the room 1 to 1.3, the meter at least 96 DIPs; what
+			// is left and when it resets keep 72 and 104, at the end.
+			el = row.Children(func() {
+				for _, ch := range n.Children {
+					e := a.tspNode(c, k, t, p, sf, ch)
+					switch r, _ := ch.Props["role"].(string); {
+					case r == "omp.usage.label":
+						e.Grow(1).Basis(0).MinWidth(0)
+					case ch.Kind == "meter":
+						e.Grow(1.3).Basis(0).MinWidth(96)
+					case r == "omp.usage.pct":
+						e.Width(72).Shrink(0).TextAlign(ui.End)
+					case r == "omp.usage.reset":
+						e.Width(104).Shrink(0).TextAlign(ui.End)
 					}
 				}
 			})
@@ -1685,6 +1707,9 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 				}
 			}
 			el = ui.RichText(c, sp...).SingleLine()
+		case role == "omp.picker.title":
+			// A picker's preview title, as Tern's: 17 DIPs, semibold.
+			el = ui.Text(c, tspPlain(n.Props["spans"], text)).FontSize(a.tspText(17)).FontWeight(550).TextColor(k.text)
 		case role == "omp.jobs.empty.title":
 			el = ui.Text(c, tspPlain(n.Props["spans"], text)).FontSize(a.tspText(14)).FontWeight(550).TextColor(k.text)
 		case role == "omp.jobs.empty.note":
