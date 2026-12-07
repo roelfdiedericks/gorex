@@ -699,10 +699,10 @@ func (a *App) tspRun(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane,
 					a.tspRunFoot(c, k, t, p, sf, ch)
 					return
 				}
-				was := a.tspInRun
-				a.tspInRun = true
+				was, wasTool := a.tspInRun, a.tspInToolCommand
+				a.tspInRun, a.tspInToolCommand = true, role == "omp.tool.bash.command-tool"
 				a.tspNode(c, k, t, p, sf, ch)
-				a.tspInRun = was
+				a.tspInRun, a.tspInToolCommand = was, wasTool
 			})
 		}
 	})

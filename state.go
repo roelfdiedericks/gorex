@@ -433,6 +433,10 @@ type App struct {
 	// tspInRun tells that a segment of a run's box is being drawn
 	// (tspRun), which draws no frame of its own.
 	tspInRun bool
+	// tspInToolCommand tells that a tool's card inside a run's box is
+	// being drawn (omp.tool.bash.command-tool): its output comes whole,
+	// and shows its end with Expand as the run's own output does.
+	tspInToolCommand bool
 	// tspShowTools tells that the message being drawn (an answer, a
 	// prompt) is under the pointer, or left it a moment ago: its footer
 	// or tools show (tspRevealing).

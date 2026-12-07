@@ -2228,14 +2228,19 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		open := p.codeMore[moreID]
 		follow, _ := n.Props["follow"].(bool)
 		pv, previewed := n.Props["preview"].(map[string]any)
+		l, byLines := pv["lines"].(float64)
+		lt, byTail := pv["tail"].(float64)
+		if !previewed && a.tspInToolCommand {
+			// A tool's output in a run's box, which omp sends whole:
+			// its end, as the run's own output shows (omp's 10 lines).
+			previewed, l, byLines, follow = true, 10, true, true
+		}
 		if previewed {
-			l, byLines := pv["lines"].(float64)
-			t, byTail := pv["tail"].(float64)
 			switch {
 			case byLines && int(l) < len(lines):
 				more, tail = len(lines)-int(l), follow
-			case byTail && int(t) < len(lines):
-				more, tail, l = len(lines)-int(t), true, t
+			case byTail && int(lt) < len(lines):
+				more, tail, l = len(lines)-int(lt), true, lt
 			}
 			if more > 0 && !open {
 				if tail {
