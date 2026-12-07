@@ -369,6 +369,9 @@ type App struct {
 	// where the scrollback does not move it.
 	tspDock   *rex.TSPNode
 	tspPinned bool
+	// tspInRow tells that the node being drawn is a child of a row,
+	// which then sizes it: a row in a row takes its content's width.
+	tspInRow bool
 	// trayAt is what the dock being drawn has of omp's tray; trayEye
 	// tells that the tray card being drawn is of the subagent the
 	// composer views, and trayRunning that it still runs (tsp_tray.go).

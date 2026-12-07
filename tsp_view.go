@@ -1120,6 +1120,10 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		// round button stops the turn.
 		return
 	}
+	// Whether n's parent is a row; its own children learn theirs anew.
+	inRow := a.tspInRow
+	a.tspInRow = false
+	defer func() { a.tspInRow = inRow }()
 	key := c.Key("n-" + n.ID)
 	text, _ := n.Props["text"].(string)
 	children := func() { a.tspChildren(c, k, t, p, sf, n) }
@@ -1297,7 +1301,11 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			}
 			row.FillWidth().Opacity(row.Animate("reveal", target, d))
 		case !a.tspPinned:
-			row.FillWidth()
+			// A row in a row takes its content's width, as in a flex
+			// row: filling it would leave its siblings none.
+			if !inRow {
+				row.FillWidth()
+			}
 		case role == "omp.composer.model":
 			// Tern's model chip: an outlined pill.
 			row.Gap(6).Padding(5, 12, 5, 10).Radius(16).Border(1, k.bgBottom.Mix(k.text, 0.22)).Shrink(0).Cursor(ui.CursorPointer)
@@ -1338,8 +1346,11 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			// The composer's other controls take their content's width.
 			row.Shrink(0)
 		default:
-			row.FillWidth()
+			if !inRow {
+				row.FillWidth()
+			}
 		}
+		a.tspInRow = true
 		if wrap, _ := n.Props["wrap"].(bool); wrap {
 			row.Wrap()
 		}
