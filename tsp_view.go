@@ -2219,28 +2219,82 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		for len(lines) > 1 && len(lines[len(lines)-1]) == 0 {
 			lines = lines[:len(lines)-1]
 		}
-		more := 0
+		// A preview shows its end where the program keeps the tail in
+		// view (follow), as Tern's, its top line faded; else its start.
+		// A pill on the edge where lines are hidden opens it whole, and
+		// closes it again.
+		more, tail := 0, false
+		moreID := fmt.Sprintf("%d/%s", sf.Image, n.ID)
+		open := p.codeMore[moreID]
+		follow, _ := n.Props["follow"].(bool)
 		pv, previewed := n.Props["preview"].(map[string]any)
 		if previewed {
-			if l, ok := pv["lines"].(float64); ok && int(l) < len(lines) {
-				more, lines = len(lines)-int(l), lines[:int(l)]
-			} else if t, ok := pv["tail"].(float64); ok && int(t) < len(lines) {
-				more, lines = len(lines)-int(t), lines[len(lines)-int(t):]
+			l, byLines := pv["lines"].(float64)
+			t, byTail := pv["tail"].(float64)
+			switch {
+			case byLines && int(l) < len(lines):
+				more, tail = len(lines)-int(l), follow
+			case byTail && int(t) < len(lines):
+				more, tail, l = len(lines)-int(t), true, t
+			}
+			if more > 0 && !open {
+				if tail {
+					lines = lines[len(lines)-int(l):]
+				} else {
+					lines = lines[:int(l)]
+				}
 			}
 		}
-		var spans []ui.Span
-		for i, line := range lines {
-			if i > 0 {
-				spans = append(spans, ui.Span{Text: "\n", Font: font, Size: a.tspCode(12)})
+		lineSpans := func(lines [][]ui.Span) []ui.Span {
+			var spans []ui.Span
+			for i, line := range lines {
+				if i > 0 {
+					spans = append(spans, ui.Span{Text: "\n", Font: font, Size: a.tspCode(12)})
+				}
+				spans = append(spans, line...)
 			}
-			spans = append(spans, line...)
+			return spans
+		}
+		pill := func() {
+			label, turn := "Expand", float32(0)
+			if open {
+				// The down chevron turned over: there is no chevron-up.
+				label, turn = "Collapse", 180
+			}
+			ui.Row(c.Key("more-row")).FillWidth().Justify(ui.Center).Margin(0, 0, 4, 0).Children(func() {
+				btn := ui.Row(c.Key("more")).Gap(4).AlignItems(ui.Center).Padding(2, 6, 2, 9).Radius(10).
+					Background(k.bgLow).Border(1, k.cardBorder).Cursor(ui.CursorPointer).Unselectable()
+				ink := k.textMuted
+				if btn.Hovered() {
+					ink = k.text
+				}
+				btn.Children(func() {
+					ui.Text(c, label).FontSize(a.tspText(11)).TextColor(ink)
+					ui.Icon(c, icon("chevron-down")).Size(11, 11).TextColor(ink).Rotate(turn)
+				})
+				if btn.Clicked() {
+					if p.codeMore == nil {
+						p.codeMore = map[string]bool{}
+					}
+					p.codeMore[moreID] = !open
+					a.changed()
+				}
+			})
 		}
 		body := func() {
-			if len(spans) > 0 {
-				ui.RichText(c, spans...).FontFeatures(a.tspLook().monoFeatures...).NoWrap().Selectable()
+			if more > 0 && tail {
+				pill()
 			}
-			if more > 0 {
-				ui.Text(c, fmt.Sprintf("… %d more lines", more)).FontSize(a.tspText(11)).TextColor(k.textMuted)
+			switch {
+			case more > 0 && tail && !open && len(lines) > 1:
+				// The lines above run out of sight: the first shows faint.
+				ui.RichText(c, lineSpans(lines[:1])...).FontFeatures(a.tspLook().monoFeatures...).NoWrap().Selectable().Opacity(0.35)
+				ui.RichText(c, lineSpans(lines[1:])...).FontFeatures(a.tspLook().monoFeatures...).NoWrap().Selectable()
+			case len(lines) > 0:
+				ui.RichText(c, lineSpans(lines)...).FontFeatures(a.tspLook().monoFeatures...).NoWrap().Selectable()
+			}
+			if more > 0 && !tail {
+				pill()
 			}
 		}
 		// In a sheet, as Tern's: a faint fill under a hairline.
