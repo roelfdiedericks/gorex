@@ -143,14 +143,40 @@ func (a *App) tspJump(c *ui.Context, k *colors, p *Pane) {
 }
 
 // screenSurface draws a screen surface over a pane's terminal, filling
-// the box it is in.
+// the box it is in: its content scrolls, and its dock stays at the
+// bottom, as Tern's: the rewind page's map of branches, and its bar on a
+// card across the pane.
 func (a *App) screenSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface) {
 	a.tspOverlays = a.tspOverlays[:0]
-	s := ui.Scroll(c.Key("tsp-"+sf.ID)).Absolute().Fill().Background(k.bgBottom).Padding(12, 16).Font(a.tspLook().font)
-	s.Children(func() { a.surfaceContent(c, k, t, p, sf, false) })
-	if s.Pressed() {
-		a.surfacePressed(t, p)
-	}
+	a.tspDock = nil
+	page := ui.Column(c.Key("tsp-page-" + sf.ID)).Absolute().Fill().Background(k.bgBottom).Font(a.tspLook().font)
+	page.Children(func() {
+		s := ui.Scroll(c.Key("tsp-"+sf.ID)).Grow(1).MinHeight(0).FillWidth().Padding(12, 16)
+		s.Children(func() { a.surfaceContent(c, k, t, p, sf, true) })
+		if s.Pressed() {
+			a.surfacePressed(t, p)
+		}
+		dock := a.tspDock
+		if dock == nil || tspBlank(dock) {
+			return
+		}
+		ui.Column(c.Key("tsp-page-dock")).FillWidth().Shrink(0).Padding(0, 10, 10, 10).Children(func() {
+			a.tspPinned = true
+			for _, ch := range dock.Children {
+				if role, _ := ch.Props["role"].(string); role != "omp.rewind.bar" {
+					a.tspNode(c, k, t, p, sf, ch)
+					continue
+				}
+				card := ui.Column(c.Key("bar-"+ch.ID)).FillWidth().Padding(8, 14).Radius(10).
+					Background(k.panel).Border(1, k.panelBorder)
+				card.Children(func() { a.tspNode(c, k, t, p, sf, ch) })
+				if card.Pressed() {
+					a.surfacePressed(t, p)
+				}
+			}
+			a.tspPinned = false
+		})
+	})
 	a.surfaceOverlays(c, k, t, p, sf)
 }
 
@@ -1043,7 +1069,10 @@ func (a *App) surfaceContent(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.
 				}
 				if pin {
 					a.tspDock = region
-					ui.Box(c.Key("dock-space")).Height(p.dockH[sf.Image])
+					if sf.Mode != "screen" {
+						// A screen draws its dock under its scroll.
+						ui.Box(c.Key("dock-space")).Height(p.dockH[sf.Image])
+					}
 					continue
 				}
 			}
@@ -1119,6 +1148,10 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		// Tern leaves the working row's Esc Stop out: the composer's
 		// round button stops the turn.
 		return
+	}
+	// The rewind page's marks (TspCommonProps.mark) box the node.
+	if mark, _ := n.Props["mark"].(string); (mark == "pick" || mark == "drop") && a.tspMarked != n {
+		return a.tspMark(c, k, t, p, sf, n, mark)
 	}
 	// Whether n's parent is a row; its own children learn theirs anew.
 	inRow := a.tspInRow
@@ -1801,6 +1834,10 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 				CodeLink: a.tspCodeLinker(p),
 				OnLink:   func(dest string) { a.tspOpenLink(c, p, dest) },
 				LinkMenu: func(m *ui.Menu, dest string) { a.tspLinkItems(m, p, dest) },
+				// In a control (a node with a click action, as a turn of
+				// the rewind page), the text is not selectable: a click on
+				// it reaches the node.
+				ShareSelection: a.tspHead,
 			})
 		})
 		el = box
@@ -1941,7 +1978,7 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 							row.Background(k.attention.Alpha(0.1))
 						}
 						row.Children(func() {
-							ui.Text(c, l).Font(a.tspLook().mono).FontFeatures(a.tspLook().monoFeatures...).FontSize(a.tspCode(12)).TextColor(color).NoWrap().Selectable()
+							a.selectable(ui.Text(c, l).Font(a.tspLook().mono).FontFeatures(a.tspLook().monoFeatures...).FontSize(a.tspCode(12)).TextColor(color).NoWrap())
 						})
 					}
 				})
@@ -2294,10 +2331,10 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			switch {
 			case more > 0 && tail && !open && len(lines) > 1:
 				// The lines above run out of sight: the first shows faint.
-				ui.RichText(c, lineSpans(lines[:1])...).FontFeatures(a.tspLook().monoFeatures...).NoWrap().Selectable().Opacity(0.35)
-				ui.RichText(c, lineSpans(lines[1:])...).FontFeatures(a.tspLook().monoFeatures...).NoWrap().Selectable()
+				a.selectable(ui.RichText(c, lineSpans(lines[:1])...).FontFeatures(a.tspLook().monoFeatures...).NoWrap()).Opacity(0.35)
+				a.selectable(ui.RichText(c, lineSpans(lines[1:])...).FontFeatures(a.tspLook().monoFeatures...).NoWrap())
 			case len(lines) > 0:
-				ui.RichText(c, lineSpans(lines)...).FontFeatures(a.tspLook().monoFeatures...).NoWrap().Selectable()
+				a.selectable(ui.RichText(c, lineSpans(lines)...).FontFeatures(a.tspLook().monoFeatures...).NoWrap())
 			}
 			if more > 0 && !tail {
 				pill()
@@ -2375,6 +2412,40 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 	return el
 }
 
+// tspMark draws a node of the rewind page with its mark, as Tern does
+// (TspCommonProps.mark): the point chosen has a bar in the accent color
+// down its left, a little out from the column, the bars of neighbours
+// running into one; what a rewind there would drop is faded.
+func (a *App) tspMark(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode, mark string) ui.Element {
+	box := ui.Column(c.Key("mark-" + n.ID)).FillWidth()
+	box.Children(func() {
+		a.tspMarked = n
+		a.tspNode(c, k, t, p, sf, n)
+		a.tspMarked = nil
+		if mark == "pick" {
+			col, ok := a.spanColor(k, "accent")
+			if !ok {
+				col = k.busy
+			}
+			half := a.tspGap(8) / 2
+			ui.Box(c.Key("pick")).Absolute().Left(-15).Top(-half).Bottom(-half).Width(2).Background(col)
+		}
+	})
+	if mark == "drop" {
+		box.Opacity(0.4)
+	}
+	return box
+}
+
+// selectable makes el's text selectable, but not within a control (a
+// node with a click action, tspHead), whose click it would take.
+func (a *App) selectable(el ui.Element) ui.Element {
+	if !a.tspHead {
+		el.Selectable()
+	}
+	return el
+}
+
 // tspRecap draws omp's recap (omp.recap), written while the user was
 // away, as Tern does: the history icon beside the text, in italics and
 // the muted color, at the labels' size, a little apart from what is
@@ -2397,8 +2468,8 @@ func (a *App) tspRecap(c *ui.Context, key *ui.Context, k *colors, n *rex.TSPNode
 		ui.Box(c.Key("icon")).Height(size * lineHeight).Center().Shrink(0).Children(func() {
 			ui.Icon(c, icon("history")).Size(size*0.9, size*0.9).TextColor(k.textMuted)
 		})
-		ui.Text(c.Key("text"), recap).FontSize(size).LineHeight(lineHeight).Italic().TextColor(k.textMuted).
-			Grow(1).MinWidth(0).Selectable()
+		a.selectable(ui.Text(c.Key("text"), recap).FontSize(size).LineHeight(lineHeight).Italic().TextColor(k.textMuted).
+			Grow(1).MinWidth(0))
 	})
 	return row, true
 }
@@ -3754,7 +3825,7 @@ func (a *App) tspCodeBlock(c *ui.Context, key *ui.Context, k *colors, p *Pane, s
 			body = ui.Box(c).FillWidth().MinWidth(0).Padding(py, px)
 		}
 		body.Children(func() {
-			t := ui.Text(c, shown).Font(a.tspLook().mono).FontFeatures(a.tspLook().monoFeatures...).FontSize(a.tspCode(12)).TextColor(k.text).Selectable()
+			t := a.selectable(ui.Text(c, shown).Font(a.tspLook().mono).FontFeatures(a.tspLook().monoFeatures...).FontSize(a.tspCode(12)).TextColor(k.text))
 			if wrap {
 				t.MinWidth(0)
 			} else {

@@ -437,6 +437,9 @@ type App struct {
 	// being drawn (omp.tool.bash.command-tool): its output comes whole,
 	// and shows its end with Expand as the run's own output does.
 	tspInToolCommand bool
+	// tspMarked is the node tspMark is drawing inside its mark's box, so
+	// that tspNode draws the node itself.
+	tspMarked *rex.TSPNode
 	// tspShowTools tells that the message being drawn (an answer, a
 	// prompt) is under the pointer, or left it a moment ago: its footer
 	// or tools show (tspRevealing).

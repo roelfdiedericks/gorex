@@ -93,10 +93,15 @@ func (a *App) tspPrefsQueued(sf *rex.Surface, n *rex.TSPNode) bool {
 // that has the keys while it is open: a prefs sheet (tspPrefsSheet), a
 // picker (its list's keys, its Escape), or an overlay not anchored at a
 // field's caret, as omp's Background jobs. One at the caret, as the
-// slash commands' menu, leaves them with the field typed in.
+// slash commands' menu, leaves them with the field typed in. A screen
+// surface (omp's rewind page) has them too, over the session, whose
+// composer takes no keys while it is up.
 func (p *Pane) tspSheetOpen() bool {
 	for i := range p.surfaces {
 		sf := &p.surfaces[i]
+		if !sf.Closed && sf.Mode == "screen" {
+			return true
+		}
 		layer := tspLayer(sf)
 		if sf.Closed || layer == nil {
 			continue

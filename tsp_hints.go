@@ -168,7 +168,16 @@ func (a *App) revealed(p *Pane, sf *rex.Surface, n *rex.TSPNode, el ui.Element) 
 	if !ok {
 		return
 	}
-	el.ScrollIntoView()
+	// In a scroll of GoRex's (a screen surface's), lined up as asked:
+	// the rewind page's outlined turn at the top.
+	switch at {
+	case "start":
+		el.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollStart})
+	case "end":
+		el.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollEnd})
+	default:
+		el.ScrollIntoView()
+	}
 	b, view := el.Bounds(), p.hostBounds
 	if b.H == 0 || view.H == 0 {
 		return

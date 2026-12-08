@@ -1435,6 +1435,11 @@ func (st *elStyle) apply(prop, val string, ps *elStyle, env *cssEnv) {
 		switch prop {
 		case "width":
 			st.width = l
+			if !ok {
+				if w, most, ok := cssMinWidth(kw, length); ok {
+					st.width, st.maxW = w, most
+				}
+			}
 		case "height":
 			st.height = l
 		case "min-width":
@@ -2089,6 +2094,29 @@ func cssNumberOrPct(s string) (float32, bool) {
 		return f / 100, ok
 	}
 	return cssNumber(s)
+}
+
+// cssMinWidth reads a width of min() of a length and a percentage, as
+// min(480px, 100%), which GoRex's lengths can't fold into one: the
+// length, at most the percentage.
+func cssMinWidth(s string, length func(string) (cssLen, bool)) (w, most cssLen, ok bool) {
+	inner, found := strings.CutPrefix(strings.TrimSpace(strings.ToLower(s)), "min(")
+	if !found || !strings.HasSuffix(inner, ")") {
+		return
+	}
+	x, y, found := strings.Cut(strings.TrimSuffix(inner, ")"), ",")
+	if !found || strings.Contains(y, ",") {
+		return
+	}
+	a, okA := length(x)
+	b, okB := length(y)
+	if !okA || !okB || a.auto || b.auto || a.pct == b.pct {
+		return
+	}
+	if a.pct {
+		a, b = b, a
+	}
+	return a, b, true
 }
 
 // cssLength reads a length or percentage: px, em (of size), ch, %, vw,
