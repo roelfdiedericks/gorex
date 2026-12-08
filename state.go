@@ -543,6 +543,9 @@ type App struct {
 	// ids of those to close.
 	toastQueue  []ui.Toast
 	toastCloses []string
+	// tspToastLast is the id of the program toast shown last, which a
+	// new one takes the place of (tspToast).
+	tspToastLast string
 	// services keeps redraw requests available to menu callbacks.
 	services ui.Services
 }
