@@ -42,6 +42,7 @@ require (
 tool github.com/egoist/mygo/cmd/mygo
 
 // GoRex's MyGo: upstream main and the changes GoRex carries, branch
-// gorex-upstream-5 of the fork. To work on MyGo alongside, replace it with
+// gorex-upstream-5 of the fork, here with android-vt on it, which runs
+// the terminal on Android. To work on MyGo alongside, replace it with
 // ../mygo in a go.work, which is not committed.
-replace github.com/egoist/mygo => github.com/roelfdiedericks/mygo v0.0.0-20261209155518-da5b4ce101c5
+replace github.com/egoist/mygo => github.com/roelfdiedericks/mygo v0.0.0-20261209222910-81a3336a3242

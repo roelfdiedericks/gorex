@@ -265,6 +265,19 @@ func (se *Session) Outcome() (asked, cancelled, refused bool) {
 	return se.asked, se.cancelled, se.refused
 }
 
+// Ask asks the user what GoRex's own ssh client asks, as ssh asks its
+// askpass: text as ssh words it, prompt as SSH_ASKPASS_PROMPT ("" for a
+// secret), and asker the attempt asking, so that the same prompt from it
+// again is taken for a wrong answer. ctx ends the prompt, as the session
+// does.
+func (se *Session) Ask(ctx context.Context, asker int, text, prompt string) (string, bool) {
+	c, cancel := context.WithCancel(se.ctx)
+	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	return se.answer(c, request{Text: text, Prompt: prompt, PPID: asker})
+}
+
 // answer answers the request: with what the user answered the same
 // prompt before in this connect, unless the same ssh asks again, which
 // means it was wrong; else by asking.

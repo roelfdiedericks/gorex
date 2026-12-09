@@ -6,79 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"gorex/internal/askpass"
-	"gorex/internal/openssh"
 	"gorex/internal/rex"
 )
 
 // shQuote quotes s for a POSIX shell.
 func shQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-// sshProc is an ssh running a script on a target, whose error output it
-// keeps the end of.
-type sshProc struct {
-	*exec.Cmd
-	t      Target
-	stderr *tail
-	login  *askpass.Session
-}
-
-// sshCmd makes an ssh that runs script with sh on t, with openssh.Options,
-// t's options and opts, and the agent GoRex's ssh uses (openssh.Env).
-// Each line ssh prints goes to logf. It asks the user through login, or,
-// with none, nothing.
-func sshCmd(t Target, script string, logf func(string), login *askpass.Session, opts ...string) (*sshProc, error) {
-	ssh, err := openssh.Path()
-	if err != nil {
-		return nil, err
-	}
-	args := slices.Concat(openssh.Options, t.Opts, opts)
-	env := openssh.Env()
-	if login == nil {
-		args = append(args, openssh.Batch...)
-	} else {
-		exe, err := os.Executable()
-		if err != nil {
-			return nil, err
-		}
-		if env == nil {
-			env = os.Environ()
-		}
-		env = append(env, login.Env(exe)...)
-	}
-	cmd := exec.Command(ssh, append(args, "--", t.Spec, "sh -c "+shQuote(script))...)
-	cmd.Env = env
-	openssh.Detach(cmd)
-	p := &sshProc{Cmd: cmd, t: t, stderr: &tail{logf: logf}, login: login}
-	cmd.Stderr = p.stderr
-	return p, nil
-}
-
-// start starts ssh, which stops when the user cancels a prompt of its
-// login.
-func (p *sshProc) start() error {
-	if err := p.Start(); err != nil {
-		return err
-	}
-	if p.login != nil {
-		go func() {
-			select {
-			case <-p.login.Done():
-				p.Process.Kill()
-			case <-p.login.Ended():
-			}
-		}()
-	}
-	return nil
 }
 
 // limit kills p once it has run d, not counting the time its login waits
@@ -102,7 +39,7 @@ func (p *sshProc) limit(d time.Duration) (stop func() bool) {
 				}
 				last = now
 				if d <= 0 {
-					p.Process.Kill()
+					p.kill()
 					<-done
 					killed <- true
 					return

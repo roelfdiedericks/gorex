@@ -11,6 +11,10 @@
 #                      the installers
 #   make publish       website, website-sync, then github-release
 #   make icon          resources/icon.png, redrawn from tools/mkicon/icon.svg
+#   make android       go tool mygo build -platform android: the APK and
+#                      the bundle, in build/android; ANDROID_ABI=amd64 or
+#                      arm64 builds one ABI only
+#   make vet-android   go vet of the app for Android, with the NDK's clang
 #   make test, vet, clean
 #
 # A release's version is the top "## X.Y.Z" of CHANGELOG.md, which
@@ -131,7 +135,7 @@ endif
 $(info [make] goals: $(or $(MAKECMDGOALS),dev) (make $(MAKE_VERSION), $(PLATFORM)))
 $(info [make] app: $(NAME) $(VERSION) ($(IDENT)) -> $(EXE))
 
-.PHONY: dev run release version website website-sync github-release publish icon test vet clean webshark dev-webshark FORCE
+.PHONY: dev run release version website website-sync github-release publish icon test vet vet-android android clean webshark dev-webshark FORCE
 
 dev: $(EXE) $(DEV_COM) $(DEV)/remote $(PLAT_RES) $(TOP_RES) dev-webshark
 	$(total)
@@ -211,6 +215,21 @@ test:
 
 vet:
 	$(call run,go vet ./...)
+	$(total)
+
+# Android builds need the Android SDK, its NDK and a JDK: ANDROID_HOME,
+# else the SDK's usual place; ANDROID_NDK_HOME, else the SDK's newest NDK;
+# and JAVA_HOME, which mygo build finds too when Android Studio is there.
+ANDROID_SDK ?= $(subst \,/,$(or $(ANDROID_HOME),$(if $(filter windows,$(GOOS)),$(LOCALAPPDATA)/Android/Sdk,$(HOME)/Library/Android/sdk)))
+ANDROID_NDK ?= $(subst \,/,$(or $(ANDROID_NDK_HOME),$(lastword $(sort $(wildcard $(ANDROID_SDK)/ndk/*)))))
+NDK_CC      := $(ANDROID_NDK)/toolchains/llvm/prebuilt/$(if $(filter windows,$(GOOS)),windows,$(GOOS))-x86_64/bin/aarch64-linux-android26-clang$(if $(filter windows,$(GOOS)),.cmd)
+
+vet-android:
+	$(call run,GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC='$(NDK_CC)' go vet . ./internal/...)
+	$(total)
+
+android: version
+	$(call run,ANDROID_HOME='$(ANDROID_SDK)' ANDROID_NDK_HOME='$(ANDROID_NDK)' go tool mygo build -platform android$(if $(ANDROID_ABI),/$(ANDROID_ABI)))
 	$(total)
 
 # icon redraws the app's icon, from which mygo build makes every
