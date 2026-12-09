@@ -191,6 +191,10 @@ type Pane struct {
 	// files is a browser pane's tree, and edit an editor pane's file.
 	files *browserState
 	edit  *fileView
+	// back and fwd are an editor pane's history, as a browser tab's: the
+	// files it showed before the one it shows, the last nearest, and
+	// those Back left, the last nearest (editor_history.go).
+	back, fwd []*fileView
 
 	// info is what the server last said of the session.
 	info rex.SessionInfo

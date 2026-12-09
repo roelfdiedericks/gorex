@@ -30,8 +30,10 @@ type fileHost struct {
 	open   func(path, fragment string)
 	reveal func(dir string)
 	// pane is the pane the header drags (pane_drag.go), nil for a view
-	// that is no pane, as the file popup.
+	// that is no pane, as the file popup; tab is its tab, whose focus its
+	// history's arrows give it (editor_history.go).
 	pane *Pane
+	tab  *Tab
 }
 
 // fileAction is a button of the place: its tooltip, the command whose
@@ -54,7 +56,7 @@ func (h *fileHost) take() {
 // does; one of an editor tab opens them in the tab, and folders in its
 // browser.
 func (a *App) paneHost(t *Tab, p *Pane, focused, hovered bool) *fileHost {
-	h := &fileHost{focused: focused, hovered: hovered, zoomed: t.Zoom == p, pane: p}
+	h := &fileHost{focused: focused, hovered: hovered, zoomed: t.Zoom == p, pane: p, tab: t}
 	h.took = func() {
 		if t.Focus != p {
 			t.setFocus(p)
@@ -148,6 +150,7 @@ func (a *App) fileHeader(c *ui.Context, k *colors, e *fileView, h *fileHost) {
 			if !show {
 				return
 			}
+			a.historyButtons(c, k, h.tab, h)
 			if lang := langName(e); lang != "" {
 				ui.Text(c, lang).FontSize(11.5).TextColor(k.textFaint).SingleLine().Margin(0, 6, 0, 0)
 			}

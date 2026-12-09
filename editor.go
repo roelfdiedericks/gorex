@@ -112,8 +112,11 @@ type fileView struct {
 	// preview is the pane's Markdown preview of the web view while in that
 	// mode, native MyGo's; previewOnLoad asks for the setting's once the
 	// file is read, scrolled to previewFragment.
-	preview         *previewState
-	native          *nativePreview
+	preview *previewState
+	native  *nativePreview
+	// nativeScroll is where MyGo's preview of the file is scrolled to, which
+	// a pane's history brings back with the file (editor_history.go).
+	nativeScroll    ui.ScrollState
 	previewOnLoad   bool
 	previewFragment string
 	// marks are the lines a tool call of omp's read or wrote, which the
@@ -384,6 +387,7 @@ func (a *App) openFile(t *Tab, path string, split bool) {
 		target.edit.preview = nil
 	}
 	old := target.edit
+	target.pushHistory(old)
 	a.dropPreview(old)
 	if kept, ok := a.keptEdits[path]; ok {
 		delete(a.keptEdits, path)
@@ -492,18 +496,10 @@ func (a *App) confirmFile(e *fileView) bool {
 	if !e.modified() {
 		return true
 	}
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent: a.win, Type: mygo.MessageWarning, Title: "Save " + baseName(e.path) + "?",
-		Message: "The file has unsaved changes.",
-		Buttons: []string{"Save", "Don't Save", "Cancel"}, DefaultButton: 0, CancelButton: 2,
-	})
-	if err != nil {
-		return true
-	}
-	switch res.Button {
-	case 0:
+	switch a.askUnsaved(e) {
+	case unsavedSave:
 		a.saveFile(e)
-	case 2:
+	case unsavedCancel:
 		return false
 	}
 	return true

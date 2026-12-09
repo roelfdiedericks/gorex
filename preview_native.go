@@ -107,7 +107,7 @@ func (a *App) nativeBody(c *ui.Context, k *colors, e *fileView, h *fileHost) {
 		TableBorder: k.text.Alpha(0.22), TableHeader: k.text.Alpha(0.09), TableStripe: k.text.Alpha(0.04),
 		TableCellPadding: [2]float32{0.75, 0.45}, TableMaxColumn: 60,
 	}
-	s := ui.Scroll(c.Key("native-preview")).Grow(1).MinHeight(0).Background(k.bgBottom).Padding(16, 28).Focusable()
+	s := ui.Scroll(c.Key("native-preview")).TrackScroll(&e.nativeScroll).Grow(1).MinHeight(0).Background(k.bgBottom).Padding(16, 28).Focusable()
 	np.viewH = s.Bounds().H
 	s.Children(func() {
 		markdown.View(c, np.text, np.opts)
