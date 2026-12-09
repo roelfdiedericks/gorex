@@ -53,8 +53,8 @@ github.com/microcosm-cc/bluemonday v1.0.27 h1:MpEUotklkwCSLeH+Qdx1VJgNqLlpY2KXwX
 github.com/microcosm-cc/bluemonday v1.0.27/go.mod h1:jFi9vgW+H7c3V0lb6nR74Ib/DIB5OBs92Dimizgw2cA=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/roelfdiedericks/mygo v0.0.0-20261204181153-0fe5a8395fa3 h1:hniAIwcmkGwoqOp2bP1v8e+0VFQPeueteTpNk5mpu/I=
-github.com/roelfdiedericks/mygo v0.0.0-20261204181153-0fe5a8395fa3/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
+github.com/roelfdiedericks/mygo v0.0.0-20261209155518-da5b4ce101c5 h1:lOxdrDT5YQYfozit7TNTvTRfy1Iht9mRn5Dqhm/GpTw=
+github.com/roelfdiedericks/mygo v0.0.0-20261209155518-da5b4ce101c5/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
 github.com/stencil-hq/tern-sdk/go/tern v0.1.0 h1:FTxvBukWnVL6s45om7UnIeVSGhj3ELdzdLVbDomCNEc=
 github.com/stencil-hq/tern-sdk/go/tern v0.1.0/go.mod h1:A/gAtHLX+wy4UO7jMTOvmo6HrviXmCoYav0P9q+tFro=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=

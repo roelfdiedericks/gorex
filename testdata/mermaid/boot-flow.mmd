@@ -1,0 +1,34 @@
+flowchart TD
+    A["ROM hands control to the v1.7 boot<br/>entry 0x4010057c"] --> B{"strapping reg 0x60000318<br/>bits 16 to 18 hold 4 to 7"}
+    B -->|yes| C["gpio_pin_config 0x401003e0<br/>0x600008xx mux writes"]
+    B -->|no| D["re-read own header from flash 0x0<br/>banner print"]
+    C --> D
+    D --> E["size nibble from byte3<br/>jump table 0x3ffe8518<br/>base a12 = chip sectors minus 4<br/>1MB chip: a12 = 252"]
+    E --> F["SPI init and config prints"]
+    F --> G["read SELECTOR at base plus 3, shifted 12<br/>= 0xFF000, 4 bytes"]
+    G --> H["slot is 2 if selector nonzero else 1<br/>read 8-byte FLAG<br/>0xFD000 slot1, 0xFE000 slot2"]
+    H --> I{"ACCEPT test at 0x40100768<br/>byte1 low5 is 7<br/>and byte0 low2 is not 3"}
+    I -->|accepted| K["stub copy to 0x4010fc00<br/>RF and param checks<br/>GPIO test-mode gate"]
+    I -->|rejected| J["REPAIR at 0x4010077a<br/>memset flag to 0xFF<br/>word 0xe7fc: byte0 0xfc, byte1 0xe7<br/>write_flag_flip_selector:<br/>writes the OTHER sector and FLIPS the selector byte"]
+    J --> K
+    K --> L{"dispatch at 0x401008ce<br/>byte1 bit 7"}
+    L -->|set| M["user path 0x40100953<br/>print jump to run user"]
+    L -->|clear| N["enhance boot mode 0x401008f8<br/>print and load"]
+    N --> O
+    M --> O{"byte0 gate at 0x4010095c<br/>low3 is 1 or 4"}
+    O -->|yes| P["compute load address<br/>call load at 0x40100084"]
+    O -->|no| Q["error user bin flag print<br/>0x401009e9"]
+    Q --> P
+    P --> R{"image validates<br/>magic 0xE9 or 0x04EA"}
+    R -->|good| S["JUMP to the app<br/>stub or ROM 0x400c8090<br/>boot never returns, app runs"]
+    R -->|"fail: returns 1"| T["boot_failed at 0x40100254<br/>RTC counter 0x600011dc<br/>marker 0x5a5a5a00"]
+    T --> U{"byte0 bit 2 set"}
+    U -->|yes| V{"strikes under 3"}
+    V -->|yes| W["count up with marker<br/>print first boot failed, delay"]
+    V -->|no| X["byte0 cleared of bits 0 and 2<br/>0x04 becomes 0x00<br/>write_flag_flip_selector flips<br/>RTC set to 0x12345678<br/>print backup boot failed"]
+    U -->|no| Y["byte0 0x00-class path<br/>print and count"]
+    W --> Z{"a15 gate at 0x401001d8<br/>branch if a15 nonzero"}
+    X --> Z
+    Y --> Z
+    Z -->|"a15 nonzero"| HALT["HALT: delay_forever at 0x4010021c<br/>ets_delay_us of 20000, forever<br/>no reset, no LED, no RF<br/>flag state persists, every boot re-enters<br/>THE BRICK on DUT5 and DUT4"]
+    Z -->|"a15 zero"| Y

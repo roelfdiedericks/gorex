@@ -1,0 +1,46 @@
+sequenceDiagram
+    autonumber
+    participant ROM as ESP ROM
+    participant B as v1.7 boot, IRAM 0x40100000
+    participant HW as peripheral regs, GPIO UART SPI
+    participant F as SPI flash
+    participant R as RTC mem 0x600011dc
+    participant A as user app, slot 1 or 2
+
+    ROM->>B: enter 0x4010057c
+    B->>HW: read strapping 0x60000318, bits 16 to 18
+    opt mode 4 to 7
+        B->>HW: gpio_pin_config, 0x600008xx mux writes
+    end
+    B->>F: SPIRead 0x0000, own header, 8 bytes
+    B->>HW: banner print, flash-size table gives base, 1MB gives 252
+    B->>F: SPIRead SELECTOR, base+3 shifted 12 = 0xFF000, 4 bytes
+    B->>F: SPIRead FLAG, 0xFD000 or 0xFE000, 8 bytes
+    alt accept: byte1 low5 is 7 and byte0 low2 is not 3
+        B->>B: continue with the stored record
+    else repair: generation or slot bytes wrong
+        Note over F: write_flag_flip_selector 0x401000e5
+        B->>F: erase and write 4KB to the OTHER flag sector<br/>with repaired record 0xe7fc
+        B->>F: erase and rewrite SELECTOR byte, flipped 0 to 1 or back
+    end
+    B->>HW: stub copy to IRAM-high, RF and param checks,<br/>GPIO test-mode gate
+    B->>B: decode dispatch, byte1 bit7 set takes user path 0x40100953
+    B->>F: read and validate selected image, magic 0xE9 or 0x04EA
+    alt image good
+        B->>A: jump via stub or ROM 0x400c8090, boot never returns
+    else load fails, returns 1
+        B->>R: read boot-attempt counter, marker 0x5a5a5a00
+        alt strikes under 3
+            B->>R: count up, print first boot failed, delay
+        else strikes 3 or more
+            Note over F: auto-revert attempt
+            B->>F: clear byte0 bits 0 and 2, write OTHER sector, flip selector
+            B->>R: reset counter to 0x12345678, print backup boot failed
+        end
+        B->>B: a15 gate 0x401001d8, every loop pass
+        alt a15 nonzero
+            Note over B: HALT: delay_forever 0x4010021c<br/>silent spin, THE BRICK STATE
+        else a15 zero
+            B->>B: continue failed-boot loop
+        end
+    end
