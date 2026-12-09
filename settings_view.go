@@ -29,6 +29,11 @@ type settingsUI struct {
 	scroll  ui.ScrollState
 	// lastHit is the search result chosen last, kept marked.
 	lastHit string
+	// paged is whether a narrow window shows a page, rather than the
+	// list of pages, which takes the window's width there; pick is the
+	// page tapped in that list, "" until one is.
+	paged bool
+	pick  string
 	// copyFrom is the source chosen on the Hosts page, and copyMsg how
 	// the last copy went.
 	copyFrom, copyMsg string
@@ -102,7 +107,7 @@ func (f field) inScope(scope string) bool {
 
 func (a *App) openSettings() {
 	s := &a.settings
-	s.open, s.query = true, ""
+	s.open, s.query, s.paged = true, "", false
 	if s.page == "" {
 		s.page = scopeHost + "/Appearance"
 	}
@@ -131,6 +136,7 @@ func (a *App) showSetting(scope string, f field) {
 	s := &a.settings
 	s.page = scope + "/" + f.section
 	s.reveal = scope + "/" + f.key
+	s.paged = true
 	if s.flashed == nil {
 		s.flashed = map[string]time.Time{}
 	}
@@ -150,12 +156,14 @@ func (a *App) settingsDialog(c *ui.Context, k *colors) {
 	if r := c.Root().Bounds(); r.W > 0 {
 		w, h = min(w, r.W-24), min(h, r.H-24)
 	}
-	ui.DialogBase(c, &s.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(k.backdrop)
-		panel.Width(w).Height(h).Radius(16).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).Clip()
+	dialog(c, k, &s.open, w, h, func(ui.Element) {
 		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-			a.settingsSidebar(c, k)
+			if !narrow(c) || !s.paged {
+				a.settingsSidebar(c, k)
+			}
+			if narrow(c) && !s.paged {
+				return
+			}
 			if s.themes.open {
 				a.themePicker(c, k)
 			} else {
@@ -169,9 +177,17 @@ func (a *App) settingsDialog(c *ui.Context, k *colors) {
 // results.
 func (a *App) settingsSidebar(c *ui.Context, k *colors) {
 	s := &a.settings
-	ui.Column(c).Width(210).FillHeight().Padding(12, 10).Gap(8).Background(k.hover).Shrink(0).Children(func() {
+	list := ui.Column(c).FillHeight().Padding(12, 10).Gap(8).Background(k.hover)
+	if narrow(c) {
+		list.Grow(1)
+	} else {
+		list.Width(210).Shrink(0)
+	}
+	list.Children(func() {
 		sf := ui.SearchField(c, &s.query).Placeholder("Search settings")
-		if !s.themes.open && !a.focusedOnce(c, "settings-search") {
+		// On a narrow window, as a phone's, the keyboard would come up
+		// over the list of pages.
+		if !s.themes.open && !narrow(c) && !a.focusedOnce(c, "settings-search") {
 			sf.Focus()
 		}
 		hostLabel := a.hostName()
@@ -179,7 +195,14 @@ func (a *App) settingsSidebar(c *ui.Context, k *colors) {
 			a.searchResults(c, k, q, hostLabel)
 			return
 		}
-		sidebar := ui.Sidebar(c, &s.page, func() {
+		// On a narrow window a tap on any page shows it, the one chosen
+		// last too.
+		sel := &s.page
+		if narrow(c) {
+			s.pick = ""
+			sel = &s.pick
+		}
+		sidebar := ui.Sidebar(c, sel, func() {
 			ui.SidebarSection(c, "This window · "+hostLabel, nil, func() {
 				for _, p := range a.pagesOf(scopeHost) {
 					ui.SidebarItem(c, scopeHost+"/"+p, icon(pageGlyph(p)), pageTitle(p))
@@ -193,6 +216,9 @@ func (a *App) settingsSidebar(c *ui.Context, k *colors) {
 		}).Grow(1).Label("Settings pages")
 		if sidebar.Changed() {
 			s.themes.open = false
+			if narrow(c) {
+				s.page, s.paged = *sel, true
+			}
 		}
 	})
 }
@@ -292,7 +318,10 @@ func (a *App) settingsPage(c *ui.Context, k *colors) {
 	hostLabel := a.hostName()
 	ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 		ui.Column(c).Padding(18, 22, 12, 22).Gap(4).Shrink(0).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				if narrow(c) && iconButton(c, k, "arrow-left", "Settings", 26, 15).Clicked() {
+					s.paged, s.themes.open = false, false
+				}
 				ui.Text(c, pageTitle(page)).FontSize(16).FontWeight(700).TextColor(k.text).Grow(1)
 				if iconButton(c, k, "x", "Close", 26, 14).Clicked() {
 					s.open = false
@@ -391,6 +420,10 @@ func (a *App) settingRow(c *ui.Context, k *colors, scope string, f field) {
 	key := scope + "/" + f.key
 	row := ui.Row(c.Key(f.key)).MinHeight(40).Padding(6, 14).Gap(12).AlignItems(ui.Center).
 		Transition(ui.ElementTransition{Colors: true, Duration: 900 * time.Millisecond})
+	if narrow(c) {
+		// The control goes under its label when the two don't fit.
+		row.Wrap()
+	}
 	if at, ok := s.flashed[key]; ok && time.Since(at) < 1500*time.Millisecond {
 		if time.Since(at) < 120*time.Millisecond {
 			row.Background(ui.Hex("#2e6fd0").Alpha(0.35))

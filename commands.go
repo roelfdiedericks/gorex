@@ -534,8 +534,14 @@ func (a *App) palette(c *ui.Context, k *colors) {
 	// query move it, and only then, so that the wheel scrolls the list.
 	reveal := false
 	ui.DialogBase(c, &a.paletteOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(k.backdrop).Justify(ui.Start).Padding(78, 0, 0, 0)
-		panel.Width(560).MaxHeight(440).Radius(16).Background(k.panel).Border(1, k.panelBorder).
+		top := float32(78)
+		if narrow(c) {
+			// Under the system's bar, near the top of a phone's screen.
+			t, _, _, _ := c.SafeArea()
+			top = t + 8
+		}
+		backdrop.Background(k.backdrop).Justify(ui.Start).Padding(top, 0, 0, 0)
+		panel.Width(fitWidth(c, 560)).MaxHeight(440).Radius(16).Background(k.panel).Border(1, k.panelBorder).
 			Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, 0.06)).Clip()
 		ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder).Children(func() {
 			ui.Icon(c, icon("search")).Size(17, 17).TextColor(k.textFaint)

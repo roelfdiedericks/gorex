@@ -972,10 +972,7 @@ func (a *App) connectionLog(c *ui.Context, k *colors) {
 		}
 		a.logShown = len(lines)
 	}
-	ui.DialogBase(c, &a.logOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(k.backdrop)
-		panel.Width(720).Height(440).Radius(16).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).Clip()
+	dialog(c, k, &a.logOpen, 720, 440, func(ui.Element) {
 		ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder).Shrink(0).Children(func() {
 			ui.Text(c, "Connection Log").FontSize(14).FontWeight(700).TextColor(k.text).Grow(1)
 			dot, state := k.busy, "connected"

@@ -125,10 +125,8 @@ func (a *App) resumeDialog(c *ui.Context, k *colors) {
 		return
 	}
 	open := true
-	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(k.backdrop)
-		panel.Width(520).Radius(16).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).Padding(18, 20).Gap(12).Clip()
+	dialog(c, k, &open, 520, 0, func(box ui.Element) {
+		box.Padding(18, 20).Gap(12)
 		title, what := "Resume the program?", "This program asked to be started again where it was:"
 		if len(a.resumeOffers) > 1 {
 			title, what = fmt.Sprintf("Resume %d programs?", len(a.resumeOffers)), "These programs asked to be started again where they were:"
@@ -157,7 +155,7 @@ func (a *App) resumeDialog(c *ui.Context, k *colors) {
 			seen = append(seen, name)
 			ui.Checkbox(c.Key("always-"+name), &o.always, "Always resume "+name+" without asking")
 		}
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+		dialogButtons(c, func() {
 			if textButton(c, k, "Not Now").Clicked() {
 				a.resumeOffers = nil
 			}

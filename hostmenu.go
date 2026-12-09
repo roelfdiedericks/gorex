@@ -222,13 +222,11 @@ func (a *App) restartDialog(c *ui.Context, k *colors) {
 		what, action = sessions+" will keep running. The server replaces itself in place.", "Restart"
 	}
 	open := true
-	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(k.backdrop)
-		panel.Width(440).Radius(16).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).Padding(18, 20).Gap(12).Clip()
+	dialog(c, k, &open, 440, 0, func(box ui.Element) {
+		box.Padding(18, 20).Gap(12)
 		ui.Text(c, "Restart the session server on "+a.hostName()+"?").FontSize(14).FontWeight(700).TextColor(k.text)
 		ui.Text(c, what).FontSize(12.5).TextColor(k.text).LineHeight(1.45)
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+		dialogButtons(c, func() {
 			if textButton(c, k, "Cancel").Clicked() {
 				a.restartAsk = false
 			}

@@ -166,17 +166,10 @@ func (a *App) hostDialog(c *ui.Context, k *colors) {
 	if f.old != "" {
 		title = f.orig.title()
 	}
-	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(k.backdrop)
-		panel.Width(560).Radius(16).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).Padding(18, 20).Gap(12).Clip()
+	dialog(c, k, &open, 560, 0, func(box ui.Element) {
+		box.Padding(18, 20).Gap(12)
 		ui.Text(c, title).FontSize(14).FontWeight(700).TextColor(k.text)
-		row := func(label string, field func()) {
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, label).FontSize(12.5).TextColor(k.textMuted).Width(130).Shrink(0)
-				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(field)
-			})
-		}
+		row := func(label string, field func()) { formRow(c, k, label, field) }
 		input := func(v *string, placeholder string, focus bool) {
 			in := ui.TextInput(c, v).FillWidth().FontSize(13).Placeholder(placeholder)
 			if focus {
@@ -189,9 +182,7 @@ func (a *App) hostDialog(c *ui.Context, k *colors) {
 				a.later(c, func() { a.saveHost(f, false) })
 			}
 		}
-		help := func(s string) {
-			ui.Text(c, s).FontSize(11.5).TextColor(k.textFaint).LineHeight(1.35).Padding(0, 0, 0, 142)
-		}
+		help := func(s string) { formHelp(c, k, s) }
 		row("Connect with", func() {
 			ui.Segmented(c, &f.kind, hostKinds...)
 		})
@@ -223,7 +214,7 @@ func (a *App) hostDialog(c *ui.Context, k *colors) {
 				f.ppk = a.newPPKForm(key)
 			}
 			if f.ppk != nil && (key == f.ppk.path || f.ppk.done != "" && id == f.ppk.done) {
-				a.ppkPanel(c, k, f.ppk, 142, func(out string) { f.identity = out })
+				a.ppkPanel(c, k, f.ppk, formIndent(c), func(out string) { f.identity = out })
 			}
 			row("More ssh options", func() { input(&f.options, "-p 2222 -o ProxyJump=bastion", false) })
 			row("Forward ssh agent", func() { ui.Switch(c, &f.agent) })
@@ -241,7 +232,7 @@ func (a *App) hostDialog(c *ui.Context, k *colors) {
 		if f.err != "" {
 			ui.Text(c, f.err).FontSize(12).TextColor(ui.Hex("#ef4444")).LineHeight(1.35).Selectable()
 		}
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+		dialogButtons(c, func() {
 			if textButton(c, k, "Cancel").Clicked() {
 				a.later(c, a.closeHostForm)
 			}

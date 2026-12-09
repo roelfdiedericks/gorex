@@ -452,10 +452,8 @@ func (a *App) importDialog(c *ui.Context, k *colors) {
 		return
 	}
 	open := true
-	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(k.backdrop)
-		panel.Width(640).Radius(16).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).Padding(18, 20).Gap(12).Clip()
+	dialog(c, k, &open, 640, 0, func(box ui.Element) {
+		box.Padding(18, 20).Gap(12)
 		ui.Text(c, "Import hosts from PuTTY and KiTTY").FontSize(14).FontWeight(700).TextColor(k.text)
 		switch {
 		case f.loading:
@@ -477,7 +475,7 @@ func (a *App) importDialog(c *ui.Context, k *colors) {
 		for _, p := range f.problems {
 			ui.Text(c, p).FontSize(11.5).TextColor(ui.Hex("#ef4444")).LineHeight(1.35).Selectable()
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		dialogButtons(c, func() {
 			if textButton(c, k, "Choose KiTTY Folder…").Clicked() && !f.loading {
 				a.chooseKittyFolder(f)
 			}

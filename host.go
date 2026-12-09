@@ -143,7 +143,7 @@ func (a *App) hostChip(c *ui.Context, k *colors) {
 		})
 	})
 	ui.PopoverBase(c, chip, &a.hostOpen, func(panel ui.Element) {
-		panel.Margin(8, 0, 0, 0).Width(560).Radius(14).Background(k.panel).Border(1, k.panelBorder).
+		panel.Margin(8, 0, 0, 0).Width(fitWidth(c, 560)).Radius(14).Background(k.panel).Border(1, k.panelBorder).
 			Shadow(0, 12, 32, 0, k.shadowFocused).Clip()
 		// Taller than the window has room for under the title bar, as
 		// with many hosts, it scrolls.

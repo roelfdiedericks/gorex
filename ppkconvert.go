@@ -276,13 +276,11 @@ func (a *App) convertKeyDialog(c *ui.Context, k *colors) {
 		return
 	}
 	open := true
-	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(k.backdrop)
-		panel.Width(560).Radius(16).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).Padding(18, 20).Gap(12)
+	dialog(c, k, &open, 560, 0, func(box ui.Element) {
+		box.Padding(18, 20).Gap(12)
 		ui.Text(c, "Convert a PuTTY key").FontSize(14).FontWeight(700).TextColor(k.text)
 		a.ppkPanel(c, k, f, 0, func(string) {})
-		ui.Row(c).Children(func() {
+		dialogButtons(c, func() {
 			ui.Box(c).Grow(1)
 			label := "Cancel"
 			if f.done != "" || (f.info != nil && f.info.kind != ppkConvert) {

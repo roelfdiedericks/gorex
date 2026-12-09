@@ -254,7 +254,7 @@ func (a *App) portPicker(c *ui.Context, k *colors, s *serialForm) {
 		ui.Icon(c, icon("chevron-down")).Size(14, 14).TextColor(k.textMuted)
 	})
 	ui.PopoverBase(c, anchor, &s.pick, func(panel ui.Element) {
-		panel.Margin(4, 0, 0, 0).Width(400).Radius(10).Background(k.panel).Border(1, k.panelBorder).
+		panel.Margin(4, 0, 0, 0).Width(fitWidth(c, 400)).Radius(10).Background(k.panel).Border(1, k.panelBorder).
 			Shadow(0, 12, 32, 0, k.shadowFocused)
 		if len(s.ports) == 0 {
 			ui.Text(c, "No serial ports found. Plug one in and it will show here.").FontSize(12.5).TextColor(k.textFaint).Padding(14)
