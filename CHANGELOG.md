@@ -4,6 +4,24 @@ Each release's version is its heading in this file. The `version` in
 `mygo.json` must match the top heading. Otherwise `make website` refuses
 to build. It also refuses to build a version that is already published.
 
+## 0.1.26
+
+- Each editor pane remembers the files it showed, as a browser tab does.
+  Go back and forward with Alt+← and Alt+→ (⌘[ and ⌘] on macOS), the
+  mouse's back and forward buttons, or the arrows in the file's header.
+  A file comes back where you left it. If it has unsaved changes, GoRex
+  asks first.
+- Focus Pane Left and Focus Pane Right are now Ctrl+Alt+← and
+  Ctrl+Alt+→ on Windows and Linux. In a terminal, Alt+← and Alt+→ now go
+  to the program.
+- Tall Mermaid diagrams, such as a long flowchart, no longer show as an
+  empty box.
+- omp's rewind page (Esc Esc) looks and works as it does in Tern: its
+  keys work, its bar stays at the bottom, and the turn you chose and the
+  ones a rewind would drop are marked.
+- A program's notice with a button, such as omp's Undo after a rewind,
+  now goes away after a few seconds, and only one shows at a time.
+
 ## 0.1.25
 
 - Files that are not text open in a hex view: each row shows its offset,
