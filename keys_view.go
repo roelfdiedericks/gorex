@@ -32,11 +32,12 @@ func keyName(name string) string {
 
 // keyForm is a dialog of GoRex's keys: making one (kind "new"), replacing
 // the default ("replace"), renaming ("rename") or deleting ("delete") the
-// key name. pub is the key made, which it then shows.
+// key name. typ is the type of key to make, the default when "", and busy
+// tells that it is being made; pub is the key made, which it then shows.
 type keyForm struct {
-	kind, name, input string
-	pub, err          string
-	copied            bool
+	kind, name, input, typ string
+	pub, err               string
+	copied, busy           bool
 }
 
 // refreshKeys reads GoRex's keys, and how many saved hosts use each, for
@@ -135,12 +136,25 @@ func (a *App) keyDialog(c *ui.Context, k *colors) {
 			title, action = "Delete "+f.name+"?", "Delete Key"
 		}
 		ui.Text(c, title).FontSize(14).FontWeight(700).TextColor(k.text)
+		if f.typ == "" {
+			f.typ = remote.DefaultKeyType
+		}
+		typeRow := func() {
+			formRow(c, k, "Type", func() {
+				ui.Select(c, &f.typ, remote.KeyTypes).Grow(1).MinWidth(0)
+			})
+			if f.typ == remote.KeyMLDSA44Ed25519 {
+				formHelp(c, k, "A post-quantum key. Only hosts with OpenSSH 10.6 or later accept it.")
+			}
+		}
 		switch f.kind {
 		case "new":
 			text("GoRex makes a key on this phone. Choose it for a host in Host Settings.")
 			input("such as work or router")
+			typeRow()
 		case "replace":
 			text("GoRex makes a new default key. Hosts that log in with it and have only the old key in ~/.ssh/authorized_keys will ask for a password until you add the new one there.")
+			typeRow()
 		case "rename":
 			input("")
 		case "delete":
@@ -159,6 +173,9 @@ func (a *App) keyDialog(c *ui.Context, k *colors) {
 			if textButton(c, k, "Cancel").Clicked() {
 				a.keyForm = nil
 			}
+			if f.busy {
+				action = "Making Key…"
+			}
 			if textButton(c, k, action).Clicked() {
 				a.later(c, func() { a.runKeyForm(f) })
 			}
@@ -170,20 +187,38 @@ func (a *App) keyDialog(c *ui.Context, k *colors) {
 	}
 }
 
-// runKeyForm does what the key dialog f asks.
+// runKeyForm does what the key dialog f asks. A key is made in the
+// background: an RSA key takes seconds on a phone.
 func (a *App) runKeyForm(f *keyForm) {
+	if f.busy {
+		return
+	}
 	var err error
 	switch f.kind {
-	case "new":
-		var key remote.Key
-		if key, err = remote.NewKey(f.input); err == nil {
-			f.name, f.pub = key.Name, key.Public
-		}
-	case "replace":
-		var key remote.Key
-		if key, err = remote.ReplaceDefaultKey(); err == nil {
-			f.name, f.pub = key.Name, key.Public
-		}
+	case "new", "replace":
+		f.busy, f.err = true, ""
+		kind, name, typ := f.kind, f.input, f.typ
+		go func() {
+			var (
+				key remote.Key
+				err error
+			)
+			if kind == "new" {
+				key, err = remote.NewKey(name, typ)
+			} else {
+				key, err = remote.ReplaceDefaultKey(typ)
+			}
+			a.laterService(func() {
+				f.busy = false
+				if err != nil {
+					f.err = err.Error()
+				} else {
+					f.name, f.pub = key.Name, key.Public
+				}
+				a.refreshKeys()
+			})
+		}()
+		return
 	case "rename":
 		if err = remote.RenameKey(f.name, f.input); err == nil {
 			a.moveKeyUsers(f.name, f.input)
@@ -247,9 +282,11 @@ func (a *App) keysPage(c *ui.Context, k *colors) {
 						}
 					})
 					ui.Text(c, key.Public).Font(termFont.Family).FontSize(11).TextColor(k.textMuted).SingleLine().Ellipsis("…")
+					about := key.Type
 					if n := a.keyUses[keyName(key.Name)]; n > 0 {
-						ui.Text(c, "Used by "+hostsCount(n)).FontSize(11.5).TextColor(k.textFaint)
+						about += " · used by " + hostsCount(n)
 					}
+					ui.Text(c, about).FontSize(11.5).TextColor(k.textFaint)
 				})
 			}
 		})
