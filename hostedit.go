@@ -195,7 +195,11 @@ func (a *App) hostDialog(c *ui.Context, k *colors) {
 		case formServer:
 			help("GoRex copies its server to the host. Sessions keep running when the connection drops, and GoRex shows the host's files and git.")
 		case formPlain:
-			help("The host's tabs run ssh on this PC. Nothing is copied to the host, and a tab's session ends when its connection ends.")
+			if localSessions {
+				help("The host's tabs run ssh on this PC. Nothing is copied to the host, and a tab's session ends when its connection ends.")
+			} else {
+				help("The host's tabs run in GoRex's own ssh client. Nothing is copied to the host, and a tab's session ends when its connection ends or when Android closes GoRex.")
+			}
 		case formSerial:
 			help("A serial port on this PC, such as the console of a switch or router. Its single session stays open while GoRex is closed.")
 		}

@@ -125,9 +125,7 @@ func (p *plainTTY) run(t remote.Target, command string) {
 	p.mu.Unlock()
 	sh, err := remote.OpenShell(t, command, cols, rows, out, ask)
 	if err != nil {
-		if !errors.Is(err, io.ErrClosedPipe) {
-			fmt.Fprintf(out, "ssh: %v\n", err)
-		}
+		// OpenShell said why, as ssh would.
 		p.code = 255
 		return
 	}

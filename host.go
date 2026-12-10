@@ -216,8 +216,11 @@ func (a *App) hostPanel(c *ui.Context, k *colors, name, glyph string) {
 	})
 	switch {
 	case a.bind.plain:
-		ui.Text(c, "A plain ssh host. Its tabs run ssh on this PC, and GoRex doesn't show its files or git.").
-			FontSize(11.5).TextColor(k.textFaint).LineHeight(1.35)
+		what := "A plain ssh host. Its tabs run ssh on this PC, and GoRex doesn't show its files or git."
+		if !localSessions {
+			what = "A plain ssh host. Its tabs run in GoRex's own ssh client, and GoRex doesn't show its files or git."
+		}
+		ui.Text(c, what).FontSize(11.5).TextColor(k.textFaint).LineHeight(1.35)
 	case a.bind.serial != "":
 		ui.Text(c, "A serial port on this PC. Its session stays open while GoRex is closed. If the port is unplugged, the session waits for it to come back.").
 			FontSize(11.5).TextColor(k.textFaint).LineHeight(1.35)
@@ -241,8 +244,11 @@ func (a *App) hostPanel(c *ui.Context, k *colors, name, glyph string) {
 		row("Sessions", fmt.Sprintf("%d open, %d running a program", sessions, running))
 	})
 	if a.bind.plain {
-		ui.Text(c, "Sessions run in a server on this PC. If you quit GoRex, they keep running. When GoRex opens again, they come back as they were, as long as their connections are still up.").
-			FontSize(11.5).TextColor(k.textFaint).LineHeight(1.35)
+		what := "Sessions run in a server on this PC. If you quit GoRex, they keep running. When GoRex opens again, they come back as they were, as long as their connections are still up."
+		if !localSessions {
+			what = "Sessions run in GoRex. They end when their connections end, or when Android closes GoRex."
+		}
+		ui.Text(c, what).FontSize(11.5).TextColor(k.textFaint).LineHeight(1.35)
 		return
 	}
 	if a.bind.serial != "" {

@@ -136,7 +136,12 @@ func (a *App) cantRunDialog(c *ui.Context, k *colors) {
 		if q.folders {
 			why.WriteString("Another folder on the host may allow programs to run. GoRex can try a few of your folders there (in /run/user, /var/tmp, /dev/shm and /tmp). ")
 		}
-		why.WriteString("With plain ssh, the host's tabs run ssh on this PC. GoRex doesn't show the host's files or git, and a tab's session ends when its connection ends. GoRex remembers your choice for this host. You can change it in Host Settings.")
+		if localSessions {
+			why.WriteString("With plain ssh, the host's tabs run ssh on this PC. GoRex doesn't show the host's files or git, and a tab's session ends when its connection ends. ")
+		} else {
+			why.WriteString("With plain ssh, the host's tabs run in GoRex's own ssh client. GoRex doesn't show the host's files or git, and a tab's session ends when its connection ends or when Android closes GoRex. ")
+		}
+		why.WriteString("GoRex remembers your choice for this host. You can change it in Host Settings.")
 		ui.Text(c, why.String()).FontSize(12.5).TextColor(k.textMuted).LineHeight(1.45)
 		dialogButtons(c, func() {
 			if textButton(c, k, "Cancel").Clicked() {

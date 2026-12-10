@@ -387,11 +387,12 @@ func identities(t Target, out io.Writer, ask func(text, prompt string) (string, 
 		}
 		signers = append(signers, s)
 	}
-	s, pub, err := DeviceKey()
+	// The device's key is told only when logging in fails (dial): a
+	// plain host's terminal shows what this says.
+	s, _, err := DeviceKey()
 	if err != nil {
 		fmt.Fprintf(out, "the device's key: %v\n", err)
 	} else {
-		fmt.Fprintln(out, "logging in with this device's key: "+pub)
 		signers = append(signers, s)
 	}
 	return signers, nil
@@ -509,12 +510,22 @@ type Shell struct {
 // OpenShell runs command, or the user's login shell for "", on t in a
 // terminal of cols×rows. Logging in first when GoRex has no connection
 // to t, it says to out what ssh would say in its terminal, and asks
-// through ask.
+// through ask; failing, it says why there too.
 func OpenShell(t Target, command string, cols, rows int, out io.Writer, ask func(text, prompt string) (string, error)) (*Shell, error) {
 	c, err := client(t, out, ask, nil)
 	if err != nil {
-		return nil, err
+		return nil, err // dial said why
 	}
+	sh, err := startShell(c, command, cols, rows)
+	if err != nil {
+		fmt.Fprintf(out, "ssh: %v\n", err)
+	}
+	return sh, err
+}
+
+// startShell runs command, or the login shell for "", over c in a
+// terminal of cols×rows.
+func startShell(c *ssh.Client, command string, cols, rows int) (*Shell, error) {
 	s, err := c.NewSession()
 	if err != nil {
 		return nil, err
