@@ -627,6 +627,8 @@ func thisMachine() string {
 		return "This Mac"
 	case "windows":
 		return "This PC"
+	case "android":
+		return "This phone"
 	}
 	return "This computer"
 }

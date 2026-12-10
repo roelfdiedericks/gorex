@@ -31,6 +31,9 @@ type hostForm struct {
 	// ppk is the panel of the PuTTY key the identity file names, or the
 	// host was imported with (ppkconvert.go).
 	ppk *ppkForm
+	// keyCopied tells that the phone's key was copied, which its button
+	// then says.
+	keyCopied bool
 }
 
 // hostKinds are the ways a host can be reached, as the host dialog
@@ -210,6 +213,22 @@ func (a *App) hostDialog(c *ui.Context, k *colors) {
 			row("Name", func() { input(&f.label, "the name the host reports", false) })
 			row("Destination", func() { input(&f.target, "user@host, or a Host from ~/.ssh/config", f.old == "") })
 			row("Identity file", func() { input(&f.identity, "ssh's default keys", false) })
+			if pub := devicePublicKey(); pub != "" {
+				// The key GoRex on a phone logs in with, for the host's
+				// authorized_keys (remote.DeviceKey).
+				row("This phone's key", func() {
+					ui.Text(c, pub).Font(termFont.Family).FontSize(11.5).TextColor(k.textMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					label := "Copy"
+					if f.keyCopied {
+						label = "Copied"
+					}
+					if textButton(c, k, label).Clicked() {
+						a.services.WriteClipboard(pub)
+						f.keyCopied = true
+					}
+				})
+				help("GoRex logs in with this key. Add it to ~/.ssh/authorized_keys on the host to log in without a password.")
+			}
 			// A PuTTY key, which ssh can't read: in the agent, or to
 			// convert, which makes the converted file the identity.
 			id, key := strings.TrimSpace(f.identity), ""
