@@ -8,7 +8,6 @@
   "buildCommand": "go run ./tools/remotepayload",
   "macos": { "minimumSystemVersion": "13.0" },
   "windows": { "installerInclude": "packaging/installer.nsh" },
-  "android": { "noBackup": true },
   "updates": {
     "publicKey": "k0nGfiPSO3FceiKHuSf/++V0Htnw6nVPEZd3rmyHbww=",
     "url": "https://gorex.goclaw.org/updates"

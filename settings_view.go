@@ -669,6 +669,15 @@ func (a *App) settingControl(c *ui.Context, k *colors, scope string, f field) {
 			}
 			ui.Text(c, "Applies to sessions started after a change.").FontSize(11).TextColor(k.textFaint)
 		})
+	case "general.backup":
+		ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
+			val := is(effv.Interface().(*bool))
+			if ui.Switch(c, &val).Changed() {
+				target.Set(reflect.ValueOf(&val))
+				changed()
+			}
+			ui.Text(c, "Settings, hosts and keys. Off, they also stay behind when you move to a new phone.").FontSize(11).TextColor(k.textFaint)
+		})
 	case "omp.font":
 		// The font in use: the system's UI font until set. A combobox
 		// shows no placeholder.

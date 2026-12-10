@@ -216,6 +216,9 @@ type General struct {
 	// on a host the user has not decided for: "ask"; "folders", which
 	// tries other folders there, then plain ssh; or "plain" (fallback.go).
 	ServerFallback string `json:"serverFallback,omitempty" kind:"pc" label:"When GoRex's server can't run on a host" group:"Hosts"`
+	// Backup lets Android back up GoRex's data, its keys too, to the
+	// user's Google account and to a new phone (mygo.SetBackup).
+	Backup *bool `json:"backup,omitempty" kind:"pc" label:"Back up GoRex's data to your Google account" group:"Backup" os:"android"`
 }
 
 // Hosts are this PC's settings of the ssh to hosts, which the Hosts page
@@ -277,7 +280,7 @@ var builtin = Settings{
 	Shell: Shell{Login: on, StartIn: "current", Resume: "ask"},
 	General: General{
 		ConfirmClose: off, Notifications: off, Notify: on, NotifyAfter: 8, Attention: on, ReconnectAttempts: 5,
-		LogWhileConnecting: on, StartWith: "local", ServerFallback: "ask",
+		LogWhileConnecting: on, StartWith: "local", ServerFallback: "ask", Backup: on,
 	},
 	Hosts: Hosts{Agent: "auto"},
 }

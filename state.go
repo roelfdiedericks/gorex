@@ -359,6 +359,9 @@ type App struct {
 	keyList []remote.Key
 	keyErr  string
 	keyUses map[string]int
+	// backup is the backups of GoRex's data Android was last told to make,
+	// on or off (applySettings); nil before it is told.
+	backup *bool
 	// elapsedDue tells that a frame is due in a second, for the live
 	// timers of surfaces (tsp_view.go); shimmerDue that one is due for
 	// the shimmers' next step (tsp_kinds.go).

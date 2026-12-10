@@ -45,4 +45,4 @@ tool github.com/egoist/mygo/cmd/mygo
 // gorex-upstream-5 of the fork, here with android-vt on it, which runs
 // the terminal on Android. To work on MyGo alongside, replace it with
 // ../mygo in a go.work, which is not committed.
-replace github.com/egoist/mygo => github.com/roelfdiedericks/mygo v0.0.0-20261210105553-1100f3116d97
+replace github.com/egoist/mygo => github.com/roelfdiedericks/mygo v0.0.0-20261210111745-d7ef663adcc6
