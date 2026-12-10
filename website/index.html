@@ -46,6 +46,9 @@
   }
   .platform .command { flex: 1 1 100%; background: #0b0d11; border-radius: 8px; padding: 12px 14px; overflow-x: auto; white-space: nowrap; }
   .platform .note { color: var(--muted); font-size: 0.9rem; margin: 0; }
+  .platform .steps { flex: 1 1 100%; color: var(--muted); font-size: 0.9rem; }
+  .platform .steps p, .platform .steps ol { margin: 0 0 8px; }
+  .platform .steps ol { padding-left: 20px; }
   .shot { width: 100%; border-radius: 10px; border: 1px solid var(--border); margin-top: 32px; }
   ul.features { padding-left: 20px; margin: 0; }
   ul.features li { margin-bottom: 6px; }
@@ -62,6 +65,7 @@
       <button role="tab" data-os="windows" aria-selected="true">Windows</button>
       <button role="tab" data-os="macos" aria-selected="false">macOS</button>
       <button role="tab" data-os="linux" aria-selected="false">Linux</button>
+      <button role="tab" data-os="android" aria-selected="false">Android</button>
     </div>
     <div class="platform" id="platform"></div>
   </div>
@@ -118,6 +122,26 @@
         <p class="note">Version <code class="version">…</code>, x86-64 with GTK 3. The previews need WebKitGTK 4.1. The script installs GoRex for your user only in
         <code>~/.local</code>, and it updates itself there. You can also use the <a href="download/gorex-amd64.deb">Debian package</a>,
         which apt updates.</p>`
+    },
+    android: {
+      html: `<a class="button" href="download/GoRex-arm64.apk">Download for Android</a>
+        <div class="steps">
+          <p>A preview, version <code class="version">0.1.26</code>, for phones with a 64-bit ARM processor and Android 8 or
+          later. On a phone, GoRex connects to your servers over ssh: your sessions run there. It does not run shells on the phone.</p>
+          <p>Android installs apps from outside Google Play only when you allow it:</p>
+          <ol>
+            <li>Open the download on the phone. Android asks you to let your browser, or your file manager, install unknown apps:
+            tap Settings, turn on Allow from this source, and go back.</li>
+            <li>Tap Install. If Google Play Protect warns that it doesn't know the app, tap More details, then Install anyway.</li>
+            <li>If your phone refuses apps from developers that Google has not verified, install GoRex from a computer, with USB
+            debugging on: <code>adb install -r GoRex-arm64.apk</code>.</li>
+          </ol>
+          <p>GoRex doesn't update itself on Android yet: install a newer download over it, and your hosts, settings and keys stay.
+          GoRex makes a key for the phone, which you add to <code>~/.ssh/authorized_keys</code> on your servers (Settings ›
+          Keys), or you can import a key you already have. When you first connect, it asks to show notifications: its
+          notification keeps your connections open while you use other apps.</p>
+          <p>SHA-256: <code>816774049b5ccad634d3acc9b10ea4eaa655a04e5bf69873820ee9fd8c8af4d7</code></p>
+        </div>`
     }
   };
   const tabs = document.querySelectorAll(".tabs button");
@@ -125,13 +149,14 @@
   function select(os) {
     tabs.forEach(tab => tab.setAttribute("aria-selected", String(tab.dataset.os === os)));
     body.innerHTML = platforms[os].html;
+    if (!platforms[os].manifest) return; // the Android preview has no updates yet
     fetch("updates/" + platforms[os].manifest, { cache: "no-store" })
       .then(response => response.ok ? response.json() : Promise.reject())
       .then(m => { body.querySelector(".version").textContent = m.version; })
       .catch(() => { body.querySelector(".version").textContent = "not published yet"; });
   }
   tabs.forEach(tab => tab.addEventListener("click", () => select(tab.dataset.os)));
-  select(/Windows/i.test(navigator.userAgent) ? "windows" : /Macintosh|Mac OS X/i.test(navigator.userAgent) ? "macos" : "linux");
+  select(/Android/i.test(navigator.userAgent) ? "android" : /Windows/i.test(navigator.userAgent) ? "windows" : /Macintosh|Mac OS X/i.test(navigator.userAgent) ? "macos" : "linux");
 </script>
 </body>
 </html>
