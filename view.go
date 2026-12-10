@@ -199,14 +199,39 @@ func (a *App) titleBar(c *ui.Context, k *colors) {
 	row.Children(func() {
 		a.windowControls(c, k, true)
 		a.hostChip(c, k)
+		palette := func() {
+			if iconButton(c, k, "command", "Command Palette", 30, 17).Tooltip(tip("Command Palette", &cmdPalette)).Clicked() {
+				a.openPalette()
+			}
+		}
+		newTab := func() {
+			if b := iconButton(c, k, "plus", "New Tab", 30, 19); a.bind.serial != "" {
+				// A serial port opens once: its session is the one.
+				b.Opacity(0.45).Tooltip(serialReason)
+			} else if b.Tooltip(tip("New Tab", &cmdNewTab)).Clicked() {
+				a.newTab(a.currentDir())
+			} else if over && a.canMoveOut(out) {
+				b.Background(k.busy.Alpha(0.35))
+			}
+		}
+		if narrow(c) {
+			// A phone's title bar: the tabs are in the palette, and the
+			// other buttons in a menu.
+			ui.Spacer(c)
+			ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+				palette()
+				newTab()
+				a.moreButton(c, k)
+			})
+			a.windowControls(c, k, false)
+			return
+		}
 		a.tabStrip(c, k)
 		// The title bar between the tabs and the buttons, which drags the
 		// window, and a double click on which zooms it.
 		ui.Spacer(c).MinWidth(titleFree - 14)
 		ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if iconButton(c, k, "command", "Command Palette", 30, 17).Tooltip(tip("Command Palette", &cmdPalette)).Clicked() {
-				a.openPalette()
-			}
+			palette()
 			a.connectionButton(c, k)
 			if iconButton(c, k, "settings-2", "Settings", 30, 17).Tooltip(tip("Settings", &cmdSettings)).Clicked() {
 				a.openSettings()
@@ -217,14 +242,7 @@ func (a *App) titleBar(c *ui.Context, k *colors) {
 			} else if b.Tooltip(tip("New Editor Tab", &cmdNewEditorTab)).Clicked() {
 				a.newEditorTab("")
 			}
-			if b := iconButton(c, k, "plus", "New Tab", 30, 19); a.bind.serial != "" {
-				// A serial port opens once: its session is the one.
-				b.Opacity(0.45).Tooltip(serialReason)
-			} else if b.Tooltip(tip("New Tab", &cmdNewTab)).Clicked() {
-				a.newTab(a.currentDir())
-			} else if over && a.canMoveOut(out) {
-				b.Background(k.busy.Alpha(0.35))
-			}
+			newTab()
 		})
 		a.windowControls(c, k, false)
 	})
@@ -1012,17 +1030,23 @@ func (a *App) connectionLog(c *ui.Context, k *colors) {
 	})
 }
 
+// linkState is the connection's state: the color of its dot, what it
+// says, and whether it is up.
+func (a *App) linkState(k *colors) (ui.Color, string, bool) {
+	host := a.hostName()
+	switch {
+	case a.connDown:
+		return ui.Hex("#ef4444"), "Can't reach " + host, false
+	case a.client == nil || a.status != "":
+		return k.attention, "Connecting to " + host + "…", false
+	}
+	return k.busy, "Connected to " + host, true
+}
+
 // connectionButton shows the connection's state as a dot on a link glyph,
 // and opens the Connection Log.
 func (a *App) connectionButton(c *ui.Context, k *colors) {
-	host := a.hostName()
-	dot, label := k.busy, "Connected to "+host
-	switch {
-	case a.connDown:
-		dot, label = ui.Hex("#ef4444"), "Can't reach "+host
-	case a.client == nil || a.status != "":
-		dot, label = k.attention, "Connecting to "+host+"…"
-	}
+	dot, label, _ := a.linkState(k)
 	b := iconButton(c, k, "cable", "Connection Log", 30, 17).Tooltip(label + " · Connection Log")
 	b.Children(func() {
 		ui.Box(c).Absolute().Right(5).Top(5).Size(7, 7).Radius(4).Background(dot).Border(1, k.panel)
@@ -1030,6 +1054,30 @@ func (a *App) connectionButton(c *ui.Context, k *colors) {
 	if b.Clicked() {
 		a.logOpen = true
 	}
+}
+
+// moreButton is a narrow window's menu of the title bar's other buttons:
+// a new editor tab, the Connection Log and Settings. A dot on it shows
+// the connection's state while it isn't up, as connectionButton's.
+func (a *App) moreButton(c *ui.Context, k *colors) {
+	dot, _, up := a.linkState(k)
+	b := iconButton(c, k, "ellipsis", "More", 30, 19)
+	if !up {
+		b.Children(func() {
+			ui.Box(c).Absolute().Right(5).Top(5).Size(7, 7).Radius(4).Background(dot).Border(1, k.panel)
+		})
+	}
+	b.Menu(func(m *ui.Menu) {
+		if m.Item("New Editor Tab").Disabled(a.bind.noFiles()).Chosen() {
+			a.newEditorTab("")
+		}
+		if m.Item("Connection Log").Chosen() {
+			a.logOpen = true
+		}
+		if m.Item("Settings").Chosen() {
+			a.openSettings()
+		}
+	})
 }
 
 // toast shows a toast with the next frame, from any goroutine.
