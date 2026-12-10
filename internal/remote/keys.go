@@ -1,12 +1,16 @@
 package remote
 
 import (
+	"bytes"
 	"crypto"
+	"crypto/dsa"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -20,6 +24,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"gorex/internal/ppk"
 	"gorex/internal/rex"
 )
 
@@ -48,16 +53,24 @@ var KeyTypes = []string{KeyECDSA384, KeyECDSA521, KeyEd25519, KeyRSA4096, KeyMLD
 // DefaultKeyType is the type of key GoRex makes unless told another.
 const DefaultKeyType = KeyECDSA384
 
-// Key is one of GoRex's keys: its name, its type, and its public half as a
-// line of authorized_keys.
+// Key is one of GoRex's keys: its name, its type, its public half as a
+// line of authorized_keys, and whether a passphrase protects it, which
+// UnlockKey takes once each time GoRex starts.
 type Key struct {
 	Name, Type, Public string
+	Protected          bool
 }
 
-// loaded is a key read, or made: its signer and what it is.
+// ErrKeyLocked is LoginKey's error for a key a passphrase protects, which
+// UnlockKey has not been given yet.
+var ErrKeyLocked = errors.New("the key is protected by a passphrase")
+
+// loaded is a key read, or made: its signer, nil while a passphrase
+// locks it, what it is, and its file's data, for UnlockKey.
 type loaded struct {
 	signer ssh.Signer
 	key    Key
+	data   []byte
 }
 
 // keys are the keys read, or made, by name.
@@ -100,10 +113,148 @@ func CheckKeyName(name string) error {
 
 // LoginKey returns the key name, the default for "": its signer, and its
 // public half. The default key is made the first time, of the default
-// type; another must have been made. Each is read once.
+// type; another must have been made. Each is read once. A key a
+// passphrase protects returns ErrKeyLocked until UnlockKey opens it.
 func LoginKey(name string) (ssh.Signer, string, error) {
 	l, err := loadKey(name)
+	if err == nil && l.signer == nil {
+		err = ErrKeyLocked
+	}
 	return l.signer, l.key.Public, err
+}
+
+// UnlockKey opens the key name, which a passphrase protects, with
+// passphrase, until GoRex ends.
+func UnlockKey(name, passphrase string) (ssh.Signer, error) {
+	if name == "" {
+		name = DefaultKey
+	}
+	l, err := loadKey(name)
+	if err != nil || l.signer != nil {
+		return l.signer, err
+	}
+	signer, err := ssh.ParsePrivateKeyWithPassphrase(l.data, []byte(passphrase))
+	if err != nil {
+		return nil, err
+	}
+	keys.Lock()
+	defer keys.Unlock()
+	l.signer = signer
+	keys.byName[name] = l
+	return signer, nil
+}
+
+// ImportCheck is what CheckImport finds in a private key to import.
+type ImportCheck struct {
+	// Protected tells that a passphrase protects the key.
+	Protected bool
+	// Comment is the comment of a PuTTY key, which names it there.
+	Comment string
+}
+
+// CheckImport reads data, a private key in OpenSSH's, PEM or PuTTY's
+// format, without its passphrase: whether it is one, and protected.
+func CheckImport(data []byte) (ImportCheck, error) {
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("PuTTY-User-Key-File-")) {
+		f, err := ppk.Parse(data)
+		if err != nil {
+			return ImportCheck{}, err
+		}
+		return ImportCheck{f.Encrypted(), f.Comment}, nil
+	}
+	_, err := ssh.ParseRawPrivateKey(data)
+	var missing *ssh.PassphraseMissingError
+	if errors.As(err, &missing) {
+		return ImportCheck{Protected: true}, nil
+	}
+	return ImportCheck{}, err
+}
+
+// ImportKey keeps data, a private key in OpenSSH's, PEM or PuTTY's
+// format, as the key name, which no key has. passphrase opens a key a
+// passphrase protects; keep keeps it protected by it, else it is kept as
+// GoRex's own keys are. A key GoRex has already is refused, naming it.
+func ImportKey(name string, data []byte, passphrase string, keep bool) (Key, error) {
+	if err := CheckKeyName(name); err != nil {
+		return Key{}, err
+	}
+	priv, protected, err := parsePrivateKey(data, passphrase)
+	if err != nil {
+		return Key{}, err
+	}
+	if _, ok := priv.(*dsa.PrivateKey); ok {
+		return Key{}, errors.New("this is a DSA key, which OpenSSH no longer accepts")
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		return Key{}, err
+	}
+	blob := base64.StdEncoding.EncodeToString(signer.PublicKey().Marshal())
+	list, err := Keys()
+	if err != nil {
+		return Key{}, err
+	}
+	for _, k := range list {
+		if f := strings.Fields(k.Public); len(f) > 1 && f[1] == blob {
+			return Key{}, fmt.Errorf("GoRex has this key already, as %s", k.Name)
+		}
+	}
+	keep = keep && protected
+	var block *pem.Block
+	if keep {
+		block, err = ssh.MarshalPrivateKeyWithPassphrase(priv, keyComment(name), []byte(passphrase))
+	} else {
+		block, err = ssh.MarshalPrivateKey(priv, keyComment(name))
+	}
+	if err != nil {
+		return Key{}, err
+	}
+	out := pem.EncodeToMemory(block)
+	keys.Lock()
+	defer keys.Unlock()
+	if _, err := os.Stat(keyFile(name)); err == nil {
+		return Key{}, fmt.Errorf("a key named %s already exists", name)
+	}
+	if err := writeKey(name, out); err != nil {
+		return Key{}, err
+	}
+	l, err := useKey(name, out)
+	if err != nil {
+		return Key{}, err
+	}
+	// The passphrase was typed now: the key is open until GoRex ends.
+	l.signer = signer
+	keys.byName[name] = l
+	return l.key, nil
+}
+
+// parsePrivateKey reads a private key in OpenSSH's, PEM or PuTTY's format,
+// opening it with passphrase when one protects it, which it tells.
+func parsePrivateKey(data []byte, passphrase string) (crypto.PrivateKey, bool, error) {
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("PuTTY-User-Key-File-")) {
+		f, err := ppk.Parse(data)
+		if err != nil {
+			return nil, false, err
+		}
+		if f.Encrypted() && passphrase == "" {
+			return nil, true, errors.New("type the key's passphrase")
+		}
+		k, err := f.Decrypt([]byte(passphrase))
+		return k, f.Encrypted(), err
+	}
+	k, err := ssh.ParseRawPrivateKey(data)
+	var missing *ssh.PassphraseMissingError
+	if !errors.As(err, &missing) {
+		return k, false, err
+	}
+	if passphrase == "" {
+		return nil, true, errors.New("type the key's passphrase")
+	}
+	k, err = ssh.ParseRawPrivateKeyWithPassphrase(data, []byte(passphrase))
+	if errors.Is(err, x509.IncorrectPasswordError) {
+		err = errors.New("the passphrase is wrong")
+	}
+	return k, true, err
 }
 
 // loadKey returns the key name, the default for "", read once.
@@ -298,16 +449,23 @@ func writeKey(name string, data []byte) error {
 
 // useKey parses the key name and keeps it, with keys held.
 func useKey(name string, data []byte) (loaded, error) {
+	var pub ssh.PublicKey
 	signer, err := ssh.ParsePrivateKey(data)
-	if err != nil {
+	var missing *ssh.PassphraseMissingError
+	switch {
+	case errors.As(err, &missing) && missing.PublicKey != nil:
+		pub = missing.PublicKey
+	case err != nil:
 		return loaded{}, fmt.Errorf("the key %s: %w", name, err)
+	default:
+		pub = signer.PublicKey()
 	}
-	pub := signer.PublicKey()
 	l := loaded{signer, Key{
-		Name:   name,
-		Type:   keyType(pub),
-		Public: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))) + " " + keyComment(name),
-	}}
+		Name:      name,
+		Type:      keyType(pub),
+		Public:    strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))) + " " + keyComment(name),
+		Protected: signer == nil,
+	}, data}
 	keys.byName[name] = l
 	return l, nil
 }

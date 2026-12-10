@@ -350,10 +350,28 @@ func identities(t Target, out io.Writer, ask func(text, prompt string) (string, 
 		signers = append(signers, s)
 	}
 	// The key is told only when logging in fails (dial): a plain host's
-	// terminal shows what this says.
-	s, _, err := LoginKey(t.LoginKey)
+	// terminal shows what this says. A key a passphrase protects asks for
+	// it, three times at most, as ssh does, and stays open after.
+	name := t.LoginKey
+	if name == "" {
+		name = DefaultKey
+	}
+	s, _, err := LoginKey(name)
+	for try := 0; errors.Is(err, ErrKeyLocked) && try < 3; try++ {
+		pass, aerr := ask("Enter passphrase for key '"+name+"': ", "")
+		if aerr != nil {
+			return nil, aerr
+		}
+		if pass == "" {
+			break
+		}
+		if s, err = UnlockKey(name, pass); err != nil {
+			fmt.Fprintln(out, "Bad passphrase, try again.")
+			err = ErrKeyLocked
+		}
+	}
 	if err != nil {
-		fmt.Fprintf(out, "GoRex's key: %v\n", err)
+		fmt.Fprintf(out, "GoRex's key %s: %v\n", name, err)
 	} else {
 		signers = append(signers, s)
 	}

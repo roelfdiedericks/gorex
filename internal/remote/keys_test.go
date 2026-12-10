@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -186,6 +187,118 @@ func logIn(t *testing.T, authorized ssh.PublicKey, signer ssh.Signer) error {
 		return err
 	}
 	return client.Close()
+}
+
+// TestImportKey imports private keys as a user brings them: plain and
+// protected OpenSSH keys, kept with or without their passphrase, and a
+// protected PuTTY key; and refuses a wrong passphrase and a key GoRex has.
+func TestImportKey(t *testing.T) {
+	freshKeys(t)
+	const pass = "gorex-test"
+	openssh := func(passphrase string) ([]byte, ssh.PublicKey) {
+		pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+		var block *pem.Block
+		var err error
+		if passphrase == "" {
+			block, err = ssh.MarshalPrivateKey(priv, "laptop")
+		} else {
+			block, err = ssh.MarshalPrivateKeyWithPassphrase(priv, "laptop", []byte(passphrase))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		sp, _ := ssh.NewPublicKey(pub)
+		return pem.EncodeToMemory(block), sp
+	}
+	// A new run of GoRex: nothing read, nothing unlocked.
+	restart := func() {
+		keys.Lock()
+		clear(keys.byName)
+		keys.Unlock()
+	}
+	same := func(name string, want ssh.PublicKey) {
+		t.Helper()
+		s, _, err := LoginKey(name)
+		if err != nil {
+			t.Fatalf("LoginKey(%s): %v", name, err)
+		}
+		if !bytes.Equal(s.PublicKey().Marshal(), want.Marshal()) {
+			t.Errorf("%s logs in with another key", name)
+		}
+	}
+
+	plain, plainPub := openssh("")
+	if c, err := CheckImport(plain); err != nil || c.Protected {
+		t.Errorf("CheckImport(plain) = %+v, %v", c, err)
+	}
+	if _, err := ImportKey("plain", plain, "", false); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	same("plain", plainPub)
+	if _, err := ImportKey("again", plain, "", false); err == nil || !strings.Contains(err.Error(), "plain") {
+		t.Errorf("importing a key GoRex has: %v; want it named", err)
+	}
+
+	open, openPub := openssh(pass)
+	if c, err := CheckImport(open); err != nil || !c.Protected {
+		t.Errorf("CheckImport(protected) = %+v, %v", c, err)
+	}
+	if _, err := ImportKey("open", open, "", false); err == nil {
+		t.Error("a protected key was imported without its passphrase")
+	}
+	if _, err := ImportKey("open", open, "wrong", false); err == nil {
+		t.Error("a protected key was imported with a wrong passphrase")
+	}
+	key, err := ImportKey("open", open, pass, false)
+	if err != nil || key.Protected {
+		t.Fatalf("ImportKey(open) = %+v, %v; want it kept without its passphrase", key, err)
+	}
+	restart()
+	same("open", openPub)
+
+	locked, lockedPub := openssh(pass)
+	key, err = ImportKey("locked", locked, pass, true)
+	if err != nil || !key.Protected {
+		t.Fatalf("ImportKey(locked) = %+v, %v; want it kept protected", key, err)
+	}
+	same("locked", lockedPub) // open until GoRex ends
+	restart()
+	if _, _, err := LoginKey("locked"); !errors.Is(err, ErrKeyLocked) {
+		t.Fatalf("LoginKey(locked) after a restart: %v; want ErrKeyLocked", err)
+	}
+	if _, err := UnlockKey("locked", "wrong"); err == nil {
+		t.Error("UnlockKey took a wrong passphrase")
+	}
+	if _, err := UnlockKey("locked", pass); err != nil {
+		t.Fatal(err)
+	}
+	same("locked", lockedPub)
+	list, _ := Keys()
+	for _, k := range list {
+		if k.Protected != (k.Name == "locked") {
+			t.Errorf("%s: Protected %v", k.Name, k.Protected)
+		}
+	}
+
+	putty, err := os.ReadFile(filepath.Join("..", "ppk", "testdata", "ed25519-v3-argon2id.ppk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := CheckImport(putty); err != nil || !c.Protected || c.Comment == "" {
+		t.Errorf("CheckImport(putty) = %+v, %v", c, err)
+	}
+	if _, err := ImportKey("putty", putty, pass, false); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	if _, _, err := LoginKey("putty"); err != nil {
+		t.Error(err)
+	}
+
+	if _, err := CheckImport([]byte("not a key")); err == nil {
+		t.Error("CheckImport read text that is no key")
+	}
 }
 
 // freshKeys gives the test a GoRex folder of its own, with no keys read.

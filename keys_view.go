@@ -1,9 +1,13 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"gorex/internal/remote"
@@ -30,14 +34,20 @@ func keyName(name string) string {
 	return name
 }
 
-// keyForm is a dialog of GoRex's keys: making one (kind "new"), replacing
-// the default ("replace"), renaming ("rename") or deleting ("delete") the
-// key name. typ is the type of key to make, the default when "", and busy
-// tells that it is being made; pub is the key made, which it then shows.
+// keyForm is a dialog of GoRex's keys: making one (kind "new"), importing
+// one ("import"), replacing the default ("replace"), renaming ("rename")
+// or deleting ("delete") the key name. typ is the type of key to make, the
+// default when "", and busy tells that it is being made; pub is the key
+// made, which it then shows. keyText is the private key to import, check
+// what CheckImport found in it, pass its passphrase, and keep whether it
+// stays protected by it.
 type keyForm struct {
 	kind, name, input, typ string
 	pub, err               string
 	copied, busy           bool
+	keyText, pass          string
+	keep                   bool
+	check                  remote.ImportCheck
 }
 
 // refreshKeys reads GoRex's keys, and how many saved hosts use each, for
@@ -128,6 +138,8 @@ func (a *App) keyDialog(c *ui.Context, k *colors) {
 		switch f.kind {
 		case "new":
 			title, action = "New key", "Make Key"
+		case "import":
+			title, action = "Import key", "Import Key"
 		case "replace":
 			title, action = "Replace the default key?", "Replace Key"
 		case "rename":
@@ -152,6 +164,8 @@ func (a *App) keyDialog(c *ui.Context, k *colors) {
 			text("GoRex makes a key on this phone. Choose it for a host in Host Settings.")
 			input("such as work or router")
 			typeRow()
+		case "import":
+			a.importRows(c, k, f)
 		case "replace":
 			text("GoRex makes a new default key. Hosts that log in with it and have only the old key in ~/.ssh/authorized_keys will ask for a password until you add the new one there.")
 			typeRow()
@@ -175,6 +189,9 @@ func (a *App) keyDialog(c *ui.Context, k *colors) {
 			}
 			if f.busy {
 				action = "Making Key…"
+				if f.kind == "import" {
+					action = "Importing…"
+				}
 			}
 			if textButton(c, k, action).Clicked() {
 				a.later(c, func() { a.runKeyForm(f) })
@@ -195,17 +212,21 @@ func (a *App) runKeyForm(f *keyForm) {
 	}
 	var err error
 	switch f.kind {
-	case "new", "replace":
+	case "new", "replace", "import":
 		f.busy, f.err = true, ""
 		kind, name, typ := f.kind, f.input, f.typ
+		data, pass, keep := []byte(f.keyText), f.pass, f.keep
 		go func() {
 			var (
 				key remote.Key
 				err error
 			)
-			if kind == "new" {
+			switch kind {
+			case "new":
 				key, err = remote.NewKey(name, typ)
-			} else {
+			case "import":
+				key, err = remote.ImportKey(name, data, pass, keep)
+			default:
 				key, err = remote.ReplaceDefaultKey(typ)
 			}
 			a.laterService(func() {
@@ -214,6 +235,8 @@ func (a *App) runKeyForm(f *keyForm) {
 					f.err = err.Error()
 				} else {
 					f.name, f.pub = key.Name, key.Public
+					// The private key and its passphrase are kept now.
+					f.keyText, f.pass = "", ""
 				}
 				a.refreshKeys()
 			})
@@ -234,6 +257,106 @@ func (a *App) runKeyForm(f *keyForm) {
 		f.err = err.Error()
 	}
 	a.refreshKeys()
+}
+
+// importRows draws the rows of the Import Key dialog: the private key,
+// pasted or read from a file, its name, and its passphrase when one
+// protects it.
+func (a *App) importRows(c *ui.Context, k *colors, f *keyForm) {
+	ui.Text(c, "Paste a private key, or choose its file. GoRex reads OpenSSH, PEM and PuTTY keys.").
+		FontSize(12.5).TextColor(k.text).LineHeight(1.45)
+	ui.Row(c).Children(func() {
+		if textButton(c, k, "Choose File…").Clicked() {
+			a.chooseKeyFile(f)
+		}
+	})
+	if ui.TextArea(c, &f.keyText).Font(termFont.Family).FontSize(11.5).FillWidth().Height(120).Placeholder("-----BEGIN OPENSSH PRIVATE KEY-----").Changed() {
+		f.checkImport()
+	}
+	formHelp(c, k, "A pasted key passes through the clipboard, which other apps and keyboards can read. Choosing the file is safer.")
+	formRow(c, k, "Name", func() {
+		if ui.TextInput(c, &f.input).FillWidth().FontSize(13).Placeholder("such as laptop").Changed() {
+			f.err = ""
+		}
+	})
+	if !f.check.Protected {
+		return
+	}
+	formRow(c, k, "Passphrase", func() {
+		if ui.TextInput(c, &f.pass).Password().FillWidth().FontSize(13).Changed() {
+			f.err = ""
+		}
+	})
+	ui.Checkbox(c, &f.keep, "Keep the passphrase. GoRex asks for it once each time it starts.").FontSize(12.5)
+	if !f.keep {
+		formHelp(c, k, "GoRex keeps the key without its passphrase, like the keys it makes.")
+	}
+}
+
+// checkImport reads the key the Import Key dialog has, for whether a
+// passphrase protects it and for a name.
+func (f *keyForm) checkImport() {
+	f.err = ""
+	f.check = remote.ImportCheck{}
+	if strings.TrimSpace(f.keyText) == "" {
+		return
+	}
+	check, err := remote.CheckImport([]byte(f.keyText))
+	if err != nil {
+		f.err = "GoRex can't read this as a private key: " + err.Error()
+		return
+	}
+	f.check = check
+	if f.input == "" {
+		f.input = keyNameFrom(check.Comment)
+	}
+}
+
+// chooseKeyFile asks for the file of the key to import, and reads it into
+// the dialog f.
+func (a *App) chooseKeyFile(f *keyForm) {
+	win := a.win
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "Private key to import"})
+		if err != nil || len(paths) == 0 || win == nil {
+			return
+		}
+		data, err := os.ReadFile(paths[0])
+		if ownKeys {
+			// Android hands over a copy of the file, in a folder of its
+			// own in the app's cache: no private key stays there.
+			if dir := filepath.Dir(paths[0]); filepath.Base(filepath.Dir(dir)) == "picked" {
+				os.RemoveAll(dir)
+			}
+		}
+		win.Update(func() {
+			if err != nil {
+				f.err = "Can't read the file: " + err.Error()
+				return
+			}
+			f.keyText = string(data)
+			if f.input == "" {
+				f.input = keyNameFrom(strings.TrimSuffix(filepath.Base(paths[0]), filepath.Ext(paths[0])))
+			}
+			f.checkImport()
+			a.changed()
+		})
+	}()
+}
+
+// keyNameFrom makes a key's name of s, a file's or a comment's: "" when
+// nothing of it fits.
+func keyNameFrom(s string) string {
+	name := strings.TrimLeft(strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._-", r) {
+			return r
+		}
+		return '-'
+	}, s), ".-")
+	if remote.CheckKeyName(name) != nil {
+		return ""
+	}
+	return name
 }
 
 // moveKeyUsers has the saved hosts that log in with the key old log in
@@ -283,6 +406,9 @@ func (a *App) keysPage(c *ui.Context, k *colors) {
 					})
 					ui.Text(c, key.Public).Font(termFont.Family).FontSize(11).TextColor(k.textMuted).SingleLine().Ellipsis("…")
 					about := key.Type
+					if key.Protected {
+						about += " · protected by a passphrase"
+					}
 					if n := a.keyUses[keyName(key.Name)]; n > 0 {
 						about += " · used by " + hostsCount(n)
 					}
@@ -290,9 +416,12 @@ func (a *App) keysPage(c *ui.Context, k *colors) {
 				})
 			}
 		})
-		ui.Row(c).Children(func() {
+		ui.Row(c).Gap(8).Children(func() {
 			if textButton(c, k, "New Key…").Clicked() {
 				a.keyForm = &keyForm{kind: "new"}
+			}
+			if textButton(c, k, "Import Key…").Clicked() {
+				a.keyForm = &keyForm{kind: "import"}
 			}
 		})
 	})
