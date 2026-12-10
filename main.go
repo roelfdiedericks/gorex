@@ -135,6 +135,7 @@ func main() {
 			mygo.App.Quit()
 		}
 	})
+	a.watchAway()
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.saveNow()
 	})

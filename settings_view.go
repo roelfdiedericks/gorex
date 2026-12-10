@@ -678,6 +678,15 @@ func (a *App) settingControl(c *ui.Context, k *colors, scope string, f field) {
 			}
 			ui.Text(c, "Settings, hosts and keys. Off, they also stay behind when you move to a new phone.").FontSize(11).TextColor(k.textFaint)
 		})
+	case "general.keepConnections":
+		ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
+			val := is(effv.Interface().(*bool))
+			if ui.Switch(c, &val).Changed() {
+				target.Set(reflect.ValueOf(&val))
+				changed()
+			}
+			ui.Text(c, "Android shows a notification meanwhile. Off, Android ends the connection soon after you leave GoRex, and GoRex connects again when you come back.").FontSize(11).TextColor(k.textFaint)
+		})
 	case "omp.font":
 		// The font in use: the system's UI font until set. A combobox
 		// shows no placeholder.

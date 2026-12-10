@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"time"
 
 	"gorex/internal/openssh"
 	"gorex/internal/rex"
@@ -82,7 +83,7 @@ func exitCode(client *rex.Client, sid string) int {
 // connects it again. Windows tells the code as 32 bits unsigned: ssh's -1
 // comes as 4294967295.
 func (a *App) sshEnded(p *Pane, code int) {
-	p.ended = true
+	p.ended, p.endedAt = true, time.Now()
 	if p.term != nil {
 		p.term.Feed(fmt.Appendf(nil, "\r\n\x1b[0;2m[ssh ended with code %d] Press Enter to connect again.\x1b[0m\r\n", int32(code)))
 	}

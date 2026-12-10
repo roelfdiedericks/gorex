@@ -219,6 +219,10 @@ type General struct {
 	// Backup lets Android back up GoRex's data, its keys too, to the
 	// user's Google account and to a new phone (mygo.SetBackup).
 	Backup *bool `json:"backup,omitempty" kind:"pc" label:"Back up GoRex's data to your Google account" group:"Backup" os:"android"`
+	// KeepConnections keeps the window's connection while the user is in
+	// other apps, with a foreground service and its notification
+	// (keepalive.go).
+	KeepConnections *bool `json:"keepConnections,omitempty" kind:"pc" label:"Keep connections when GoRex is in the background" group:"Hosts" os:"android"`
 }
 
 // Hosts are this PC's settings of the ssh to hosts, which the Hosts page
@@ -280,7 +284,7 @@ var builtin = Settings{
 	Shell: Shell{Login: on, StartIn: "current", Resume: "ask"},
 	General: General{
 		ConfirmClose: off, Notifications: off, Notify: on, NotifyAfter: 8, Attention: on, ReconnectAttempts: 5,
-		LogWhileConnecting: on, StartWith: "local", ServerFallback: "ask", Backup: on,
+		LogWhileConnecting: on, StartWith: "local", ServerFallback: "ask", Backup: on, KeepConnections: on,
 	},
 	Hosts: Hosts{Agent: "auto"},
 }
