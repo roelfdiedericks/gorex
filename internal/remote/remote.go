@@ -30,11 +30,14 @@ import (
 // sessions use the agent while the window is connected. Opts are more
 // options of every ssh to it, as -i, -p or -o, from the host's settings.
 // Dir is the folder the server lands in there, ~/.cache/gorex when "".
+// LoginKey names the key of GoRex's own it logs in with where it is its
+// own ssh client (keys.go), the default when "".
 type Target struct {
 	Spec, User, Host, Port string
 	Agent                  string
 	Opts                   []string
 	Dir                    string
+	LoginKey               string
 }
 
 // Key identifies the machine and account, however it was named.

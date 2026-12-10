@@ -5,9 +5,6 @@ package remote
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -24,17 +21,18 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"gorex/internal/askpass"
-	"gorex/internal/rex"
 )
 
 // Android has no ssh to run: GoRex is its own ssh client there. It logs
-// in with the key it makes for the device (DeviceKey), the identity files
-// a host's options name (-i), and passwords the user types; it keeps the
-// keys of the hosts it trusts in a known_hosts of its own. One connection
-// to a host carries all that GoRex runs there.
+// in with one of its own keys (keys.go), the default unless the host's
+// options name another (-o GoRexKey=<name>), the identity files they name
+// (-i), and passwords the user types; it keeps the keys of the hosts it
+// trusts in a known_hosts of its own. One connection to a host carries
+// all that GoRex runs there.
 
-// Resolve reads spec, [ssh://][user@]host[:port], and the -l, -p and -i
-// of opts: there is no ssh configuration to ask. A user must be named.
+// Resolve reads spec, [ssh://][user@]host[:port], and the -l, -p, -i and
+// -o GoRexKey=<name> of opts: there is no ssh configuration to ask. A
+// user must be named.
 func Resolve(spec string, opts []string) (Target, error) {
 	if spec == "" || strings.HasPrefix(spec, "-") || strings.ContainsFunc(spec, unicode.IsSpace) {
 		return Target{}, fmt.Errorf("not an ssh destination: %q", spec)
@@ -55,6 +53,10 @@ func Resolve(spec string, opts []string) (Target, error) {
 			t.User = opts[i+1]
 		case "-p":
 			t.Port = opts[i+1]
+		case "-o":
+			if v, ok := strings.CutPrefix(opts[i+1], "GoRexKey="); ok {
+				t.LoginKey = v
+			}
 		}
 	}
 	if t.Host == "" {
@@ -64,46 +66,6 @@ func Resolve(spec string, opts []string) (Target, error) {
 		return Target{}, fmt.Errorf("name the user too, as user@%s", t.Host)
 	}
 	return t, nil
-}
-
-// keysDir holds the device's key and the hosts' keys.
-func keysDir() string { return filepath.Join(rex.Dir(), "ssh") }
-
-var deviceKeyMu sync.Mutex
-
-// DeviceKey returns the device's key, made the first time: its signer,
-// and its public half as a line of authorized_keys, for the hosts the
-// user logs in to with it.
-func DeviceKey() (ssh.Signer, string, error) {
-	deviceKeyMu.Lock()
-	defer deviceKeyMu.Unlock()
-	path := filepath.Join(keysDir(), "id_ed25519")
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		_, priv, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			return nil, "", err
-		}
-		block, err := ssh.MarshalPrivateKey(priv, "gorex@android")
-		if err != nil {
-			return nil, "", err
-		}
-		data = pem.EncodeToMemory(block)
-		if err := os.MkdirAll(keysDir(), 0o700); err != nil {
-			return nil, "", err
-		}
-		if err := os.WriteFile(path, data, 0o600); err != nil {
-			return nil, "", err
-		}
-	} else if err != nil {
-		return nil, "", err
-	}
-	signer, err := ssh.ParsePrivateKey(data)
-	if err != nil {
-		return nil, "", err
-	}
-	pub := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))) + " gorex@android"
-	return signer, pub, nil
 }
 
 // knownHostsFile is where the keys of the hosts the user trusts are.
@@ -347,8 +309,8 @@ func dial(t Target, out io.Writer, ask asker, done <-chan struct{}) (*ssh.Client
 		conn.Close()
 		if strings.Contains(err.Error(), "unable to authenticate") {
 			fmt.Fprintf(out, "%s@%s: Permission denied (publickey,password).\n", t.User, t.Host)
-			if _, pub, err := DeviceKey(); err == nil {
-				fmt.Fprintln(out, "This device logs in with its own key; to log in without a password, add it to ~/.ssh/authorized_keys on the host: "+pub)
+			if _, pub, err := LoginKey(t.LoginKey); err == nil {
+				fmt.Fprintln(out, "GoRex logs in with its own key; to log in without a password, add it to ~/.ssh/authorized_keys on the host: "+pub)
 			}
 		} else if !strings.Contains(err.Error(), "host key verification failed") {
 			fmt.Fprintln(out, err)
@@ -359,7 +321,7 @@ func dial(t Target, out io.Writer, ask asker, done <-chan struct{}) (*ssh.Client
 }
 
 // identities are the keys to log in to t with: the identity files of its
-// options (-i), and the device's own.
+// options (-i), and GoRex's key that it names, or the default.
 func identities(t Target, out io.Writer, ask func(text, prompt string) (string, error)) ([]ssh.Signer, error) {
 	var signers []ssh.Signer
 	for i := 0; i+1 < len(t.Opts); i++ {
@@ -387,11 +349,11 @@ func identities(t Target, out io.Writer, ask func(text, prompt string) (string, 
 		}
 		signers = append(signers, s)
 	}
-	// The device's key is told only when logging in fails (dial): a
-	// plain host's terminal shows what this says.
-	s, _, err := DeviceKey()
+	// The key is told only when logging in fails (dial): a plain host's
+	// terminal shows what this says.
+	s, _, err := LoginKey(t.LoginKey)
 	if err != nil {
-		fmt.Fprintf(out, "the device's key: %v\n", err)
+		fmt.Fprintf(out, "GoRex's key: %v\n", err)
 	} else {
 		signers = append(signers, s)
 	}

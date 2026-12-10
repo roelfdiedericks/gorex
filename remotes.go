@@ -44,6 +44,9 @@ type savedRemote struct {
 	Identity string `json:"identity,omitempty"`
 	Options  string `json:"options,omitempty"`
 	PuttyKey string `json:"puttyKey,omitempty"`
+	// LoginKey names the key of GoRex's own it logs in with, where it has
+	// keys of its own (ownKeys): the default when "".
+	LoginKey string `json:"loginKey,omitempty"`
 	// ServerDir is the folder GoRex's server lands in on the host, its
 	// ~/.cache/gorex when "".
 	ServerDir string `json:"serverDir,omitempty"`
@@ -104,6 +107,10 @@ func (r savedRemote) sshOpts() []string {
 	opts := splitArgs(r.Options)
 	if r.Identity != "" {
 		opts = append(opts, "-i", r.Identity)
+	}
+	if ownKeys && r.LoginKey != "" {
+		// GoRex's own ssh client reads it (remote.Resolve).
+		opts = append(opts, "-o", "GoRexKey="+r.LoginKey)
 	}
 	return opts
 }

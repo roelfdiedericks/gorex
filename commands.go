@@ -92,6 +92,7 @@ var (
 	// PuTTY and KiTTY keep their sessions on Windows.
 	cmdImportHosts = command{Title: "Import Hosts from PuTTY / KiTTY…", Run: func(a *App) { a.openImport() }, Shown: func(*App) bool { return importSupported() }}
 	cmdConvertKey  = command{Title: "Convert PuTTY Key…", Run: func(a *App) { a.chooseKeyToConvert() }, Shown: func(*App) bool { return importSupported() }}
+	cmdNewKey      = command{Title: "New Key…", Run: func(a *App) { a.keyForm = &keyForm{kind: "new"} }, Shown: func(*App) bool { return ownKeys }}
 )
 
 // paletteCommands are those the command palette lists, before the tabs.
@@ -103,7 +104,7 @@ var paletteCommands = []*command{
 	&cmdGrowLeft, &cmdGrowRight, &cmdGrowUp, &cmdGrowDown,
 	&cmdBigger, &cmdSmaller, &cmdDefaultSize, &cmdLight, &cmdDark, &cmdSystem,
 	&cmdClearScroll, &cmdRestart, &cmdReconnect, &cmdReloadWin, &cmdConnLog, &cmdSettings, &cmdUpdates, &cmdEndAll,
-	&cmdSendBreak, &cmdReleasePort, &cmdHostSettings, &cmdRestartServer, &cmdImportHosts, &cmdConvertKey,
+	&cmdSendBreak, &cmdReleasePort, &cmdHostSettings, &cmdRestartServer, &cmdImportHosts, &cmdConvertKey, &cmdNewKey,
 }
 
 // commands are all of them.

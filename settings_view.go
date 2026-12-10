@@ -69,8 +69,9 @@ func pageTitle(page string) string {
 }
 
 // pagesOf lists the sidebar's pages of a scope: the sections with rows in
-// that scope, and Hosts under the Defaults. A serial port's window has no
-// Shell page of its own: its session runs no shell.
+// that scope, and Hosts under the Defaults, with Keys where GoRex has keys
+// of its own. A serial port's window has no Shell page of its own: its
+// session runs no shell.
 func (a *App) pagesOf(scope string) []string {
 	var ps []string
 	for _, sec := range sections {
@@ -86,6 +87,9 @@ func (a *App) pagesOf(scope string) []string {
 	}
 	if scope == scopeDefaults {
 		ps = append(ps, "Hosts")
+		if ownKeys {
+			ps = append(ps, "Keys")
+		}
 	}
 	return ps
 }
@@ -114,6 +118,7 @@ func (a *App) openSettings() {
 	s.copyMsg = ""
 	a.refreshAgent()
 	a.remotes = loadRemotes()
+	a.refreshKeys()
 	a.focusReq = nil
 	// The monospaced families this PC has, but the icons, and the generic
 	// name, which always resolves; for the surfaces' text, every family,
@@ -248,6 +253,8 @@ func pageGlyph(page string) string {
 		return "settings-2"
 	case "Hosts":
 		return "server"
+	case "Keys":
+		return "key-round"
 	}
 	return "circle-dot"
 }
@@ -350,8 +357,12 @@ func (a *App) settingsPage(c *ui.Context, k *colors) {
 		})
 		ui.Divider(c)
 		ui.Scroll(c).Grow(1).MinHeight(0).Padding(14, 22, 18, 22).TrackScroll(&s.scroll).Children(func() {
-			if page == "Hosts" {
+			switch page {
+			case "Hosts":
 				a.hostsPage(c, k)
+				return
+			case "Keys":
+				a.keysPage(c, k)
 				return
 			}
 			a.sectionRows(c, k, scope, page)

@@ -31,8 +31,10 @@ type hostForm struct {
 	// ppk is the panel of the PuTTY key the identity file names, or the
 	// host was imported with (ppkconvert.go).
 	ppk *ppkForm
-	// keyCopied tells that the phone's key was copied, which its button
-	// then says.
+	// loginKey names the key of GoRex's own the host logs in with, where
+	// it has keys (ownKeys), "" for the default; keyCopied tells that the
+	// key was copied, which its button then says.
+	loginKey  string
 	keyCopied bool
 }
 
@@ -54,7 +56,7 @@ func (a *App) editHost(key string, fromSettings bool) {
 	if ok && key != "" {
 		f.orig = r
 		f.label, f.target, f.identity, f.options = r.Label, r.Target, r.Identity, r.Options
-		f.serverDir, f.command, f.agent = r.ServerDir, r.Command, r.ForwardAgent
+		f.serverDir, f.command, f.agent, f.loginKey = r.ServerDir, r.Command, r.ForwardAgent, r.LoginKey
 		switch r.Kind {
 		case kindPlain:
 			f.kind = formPlain
@@ -65,6 +67,7 @@ func (a *App) editHost(key string, fromSettings bool) {
 	// A serial port's settings, or those it starts with: 115200 8N1.
 	f.serial.set(f.orig)
 	a.hostForm = f
+	a.refreshKeys()
 	a.hostOpen = false
 	if fromSettings {
 		a.settings.open = false
@@ -102,6 +105,7 @@ func (a *App) saveHost(f *hostForm, connect bool) {
 	}
 	r.Target, r.Label = spec, strings.TrimSpace(f.label)
 	r.Identity, r.Options = strings.TrimSpace(f.identity), strings.TrimSpace(f.options)
+	r.LoginKey = f.loginKey
 	if r.Identity != "" {
 		// The key the host was imported with is replaced.
 		r.PuttyKey = ""
@@ -212,22 +216,40 @@ func (a *App) hostDialog(c *ui.Context, k *colors) {
 			f.stopPorts()
 			row("Name", func() { input(&f.label, "the name the host reports", false) })
 			row("Destination", func() { input(&f.target, "user@host, or a Host from ~/.ssh/config", f.old == "") })
-			row("Identity file", func() { input(&f.identity, "ssh's default keys", false) })
-			if pub := devicePublicKey(); pub != "" {
-				// The key GoRex on a phone logs in with, for the host's
-				// authorized_keys (remote.DeviceKey).
-				row("This phone's key", func() {
-					ui.Text(c, pub).Font(termFont.Family).FontSize(11.5).TextColor(k.textMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					label := "Copy"
-					if f.keyCopied {
-						label = "Copied"
-					}
-					if textButton(c, k, label).Clicked() {
-						a.services.WriteClipboard(pub)
-						f.keyCopied = true
+			if !ownKeys {
+				row("Identity file", func() { input(&f.identity, "ssh's default keys", false) })
+			} else {
+				// The key of GoRex's own the host logs in with, and its
+				// line for the host's authorized_keys.
+				var names []string
+				for _, key := range a.keyList {
+					names = append(names, keyLabel(key.Name))
+				}
+				choice := keyLabel(f.loginKey)
+				row("Key", func() {
+					if ui.Select(c, &choice, names).Grow(1).MinWidth(0).Changed() {
+						f.loginKey, f.keyCopied = "", false
+						if choice != keyLabel("") {
+							f.loginKey = choice
+						}
 					}
 				})
-				help("GoRex logs in with this key. Add it to ~/.ssh/authorized_keys on the host to log in without a password.")
+				if pub := a.keyPublic(f.loginKey); pub != "" {
+					ui.Row(c).Gap(8).Padding(0, 0, 0, formIndent(c)).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, pub).Font(termFont.Family).FontSize(11.5).TextColor(k.textMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						label := "Copy"
+						if f.keyCopied {
+							label = "Copied"
+						}
+						if textButton(c, k, label).Clicked() {
+							a.services.WriteClipboard(pub)
+							f.keyCopied = true
+						}
+					})
+					help("Add this key to ~/.ssh/authorized_keys on the host to log in without a password. Make and manage keys in Settings, under Keys.")
+				} else {
+					help("There is no key named " + f.loginKey + ". Choose another.")
+				}
 			}
 			// A PuTTY key, which ssh can't read: in the agent, or to
 			// convert, which makes the converted file the identity.

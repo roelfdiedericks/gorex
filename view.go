@@ -130,6 +130,7 @@ func (a *App) view(c *ui.Context) {
 	a.resumeDialog(c, k)
 	a.importDialog(c, k)
 	a.convertKeyDialog(c, k)
+	a.keyDialog(c, k)
 	// What connecting asks shows over every other dialog.
 	a.loginDialog(c, k)
 	a.cantRunDialog(c, k)

@@ -352,6 +352,13 @@ type App struct {
 	// keyMods are the modifiers the key bar of a phone holds for the
 	// next key, Ctrl or Alt (keybar.go).
 	keyMods ui.Modifiers
+	// keyForm is the dialog of a key of GoRex's own being made, replaced,
+	// renamed or deleted; keyList the keys, keyErr why they can't be read,
+	// and keyUses how many saved hosts use each (keys_view.go).
+	keyForm *keyForm
+	keyList []remote.Key
+	keyErr  string
+	keyUses map[string]int
 	// elapsedDue tells that a frame is due in a second, for the live
 	// timers of surfaces (tsp_view.go); shimmerDue that one is due for
 	// the shimmers' next step (tsp_kinds.go).
