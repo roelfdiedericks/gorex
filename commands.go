@@ -469,7 +469,7 @@ func (a *App) paletteItems() []paletteItem {
 			items = append(items, paletteItem{title: "Connect to " + rest, glyph: "server", run: func() { a.openHost(rest) }})
 		}
 	}
-	if a.bind.away() && match(thisMachine()+" local sessions") {
+	if localSessions && a.bind.away() && match(thisMachine()+" local sessions") {
 		items = append(items, paletteItem{title: thisMachine(), detail: "local sessions", glyph: "monitor",
 			run: func() { a.switchTo(binding{}, false) }})
 	}

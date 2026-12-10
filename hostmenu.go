@@ -57,7 +57,7 @@ func (a *App) hostMenu(m *ui.Menu) {
 		// popover lists them all.
 		const most = 10
 		n := 0
-		if b.away() {
+		if localSessions && b.away() {
 			n++
 			if m.Item(thisMachine()).Chosen() {
 				a.openHost("")

@@ -211,7 +211,7 @@ type General struct {
 	LogWhileConnecting *bool `json:"logWhileConnecting,omitempty" kind:"pc" label:"Show the Connection Log while connecting" group:"Hosts"`
 	// StartWith is "local" or "lastHost": what a window with no host named
 	// on the command line opens.
-	StartWith string `json:"startWith,omitempty" kind:"pc" label:"Open at start" group:"Hosts"`
+	StartWith string `json:"startWith,omitempty" kind:"pc" label:"Open at start" group:"Hosts" os:"windows,darwin,linux"`
 	// ServerFallback is what a window does when GoRex's server can't run
 	// on a host the user has not decided for: "ask"; "folders", which
 	// tries other folders there, then plain ssh; or "plain" (fallback.go).

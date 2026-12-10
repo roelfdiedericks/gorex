@@ -184,9 +184,18 @@ func (a *App) settingsSidebar(c *ui.Context, k *colors) {
 		list.Width(210).Shrink(0)
 	}
 	list.Children(func() {
+		if narrow(c) {
+			// The sheet's title, and Close, which the dialog gives the
+			// focus as it opens: in the search field, the keyboard
+			// would come up over the list of pages.
+			ui.Row(c).Padding(4, 4, 0, 6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Settings").FontSize(16).FontWeight(700).TextColor(k.text).Grow(1)
+				if iconButton(c, k, "x", "Close", 26, 14).Focusable().Clicked() {
+					s.open = false
+				}
+			})
+		}
 		sf := ui.SearchField(c, &s.query).Placeholder("Search settings")
-		// On a narrow window, as a phone's, the keyboard would come up
-		// over the list of pages.
 		if !s.themes.open && !narrow(c) && !a.focusedOnce(c, "settings-search") {
 			sf.Focus()
 		}

@@ -360,8 +360,11 @@ func (a *App) hostsSection(c *ui.Context, k *colors) {
 	if pcGOOS == "" {
 		pcGOOS = runtime.GOOS
 	}
-	entries := []hostEntry{{glyph: hostGlyph(kindServer, a.pcHost.Model, pcGOOS, a.pcHost.Portable), title: thisMachine(), detail: "local sessions",
-		current: !a.bind.away(), open: func() { a.openHost("") }, pc: true}}
+	var entries []hostEntry
+	if localSessions {
+		entries = append(entries, hostEntry{glyph: hostGlyph(kindServer, a.pcHost.Model, pcGOOS, a.pcHost.Portable), title: thisMachine(), detail: "local sessions",
+			current: !a.bind.away(), open: func() { a.openHost("") }, pc: true})
+	}
 	listed := false
 	for _, r := range a.remotes {
 		cur := r.bindKey() == a.bind.key()

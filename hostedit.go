@@ -184,7 +184,12 @@ func (a *App) hostDialog(c *ui.Context, k *colors) {
 		}
 		help := func(s string) { formHelp(c, k, s) }
 		row("Connect with", func() {
-			ui.Segmented(c, &f.kind, hostKinds...)
+			kinds := hostKinds
+			if !localSessions {
+				// A phone has no serial ports of its own.
+				kinds = kinds[:formSerial]
+			}
+			ui.Segmented(c, &f.kind, kinds...)
 		})
 		switch f.kind {
 		case formServer:
