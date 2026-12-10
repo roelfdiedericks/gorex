@@ -122,13 +122,15 @@ type Server struct {
 }
 
 // Listen starts a Server with its socket in dir, or in the temporary
-// directory when that path is too long for a socket.
+// directory when that path is too long for a socket. It removes there the
+// sockets of servers that are gone.
 func Listen(dir string) (*Server, error) {
 	name := fmt.Sprintf("askpass-%d.sock", os.Getpid())
 	path := filepath.Join(dir, name)
 	if len(path) >= 100 {
 		path = filepath.Join(os.TempDir(), name)
 	}
+	removeStale(filepath.Dir(path))
 	os.Remove(path)
 	ln, err := net.Listen("unix", path)
 	if err != nil {
@@ -144,6 +146,20 @@ func Listen(dir string) (*Server, error) {
 func (s *Server) Close() {
 	s.ln.Close()
 	os.Remove(s.path)
+}
+
+// removeStale removes the sockets in dir of servers no longer there: of
+// runs of GoRex that ended without Close, as Android ends apps. A socket
+// nothing answers on is one; those of other windows stay.
+func removeStale(dir string) {
+	paths, _ := filepath.Glob(filepath.Join(dir, "askpass-*.sock"))
+	for _, p := range paths {
+		if c, err := net.DialTimeout("unix", p, time.Second); err == nil {
+			c.Close()
+			continue
+		}
+		os.Remove(p)
+	}
 }
 
 func (s *Server) serve() {
