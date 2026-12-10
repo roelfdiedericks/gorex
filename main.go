@@ -137,9 +137,6 @@ func main() {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.saveNow()
-		if a.askSrv != nil {
-			a.askSrv.Close()
-		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
