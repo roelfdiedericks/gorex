@@ -196,15 +196,23 @@ var askers atomic.Int64
 // errCancelled is a prompt the user cancelled.
 var errCancelled = errors.New("cancelled")
 
+// asker asks the user what logging in to a host asks, as ssh asks its
+// askpass or in its terminal: text as ssh words it, prompt as
+// SSH_ASKPASS_PROMPT ("" for a secret). It returns errCancelled when the
+// user cancelled.
+type asker func(text, prompt string) (string, error)
+
 // client returns the connection to t, logging in first when there is
-// none: what it says goes to out, as ssh's error output would.
-func client(t Target, out io.Writer, login *askpass.Session) (*ssh.Client, error) {
+// none: what it says goes to out, as ssh's error output would. It asks
+// the user through ask, or with none, nothing; done, when it closes,
+// ends the login.
+func client(t Target, out io.Writer, ask asker, done <-chan struct{}) (*ssh.Client, error) {
 	clients.Lock()
 	defer clients.Unlock()
 	if c := clients.m[t.Key()]; c != nil {
 		return c, nil
 	}
-	c, err := dial(t, out, login)
+	c, err := dial(t, out, ask, done)
 	if err != nil {
 		return nil, err
 	}
@@ -245,33 +253,24 @@ func keepAlive(c *ssh.Client) {
 	}
 }
 
-// dial connects to t and logs in, asking the user through login, or with
-// none, nothing.
-func dial(t Target, out io.Writer, login *askpass.Session) (*ssh.Client, error) {
+// dial connects to t and logs in, asking the user through ask, or with
+// none, nothing, until done closes.
+func dial(t Target, out io.Writer, ask asker, done <-chan struct{}) (*ssh.Client, error) {
 	addr := net.JoinHostPort(t.Host, t.Port)
 	known, err := knownKeys(addr)
 	if err != nil {
 		return nil, err
 	}
-	asker := int(askers.Add(1))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ask := func(text, prompt string) (string, error) {
-		if login == nil {
-			return "", errors.New("nothing can ask the user")
-		}
-		a, ok := login.Ask(ctx, asker, text, prompt)
-		if !ok {
-			return "", errCancelled
-		}
-		return a, nil
+	canAsk := ask != nil
+	if !canAsk {
+		ask = func(string, string) (string, error) { return "", errors.New("nothing can ask the user") }
 	}
 	signers, err := identities(t, out, ask)
 	if err != nil {
 		return nil, err
 	}
 	auth := []ssh.AuthMethod{ssh.PublicKeys(signers...)}
-	if login != nil {
+	if canAsk {
 		auth = append(auth,
 			ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) ([]string, error) {
 				answers := make([]string, len(questions))
@@ -331,13 +330,13 @@ func dial(t Target, out io.Writer, login *askpass.Session) (*ssh.Client, error) 
 		fmt.Fprintf(out, "connect to host %s port %s: %v\n", t.Host, t.Port, err)
 		return nil, err
 	}
-	if login != nil {
+	if done != nil {
 		// A prompt the user cancels ends the connect.
 		stop := make(chan struct{})
 		defer close(stop)
 		go func() {
 			select {
-			case <-login.Done():
+			case <-done:
 				conn.Close()
 			case <-stop:
 			}
@@ -438,7 +437,22 @@ func (p *sshProc) StdoutPipe() (io.ReadCloser, error) {
 // start connects, unless GoRex is connected to the host already, and
 // starts the script.
 func (p *sshProc) start() error {
-	c, err := client(p.t, p.stderr, p.login)
+	var (
+		ask  asker
+		done <-chan struct{}
+	)
+	if p.login != nil {
+		id := int(askers.Add(1))
+		ask = func(text, prompt string) (string, error) {
+			a, ok := p.login.Ask(context.Background(), id, text, prompt)
+			if !ok {
+				return "", errCancelled
+			}
+			return a, nil
+		}
+		done = p.login.Done()
+	}
+	c, err := client(p.t, p.stderr, ask, done)
 	if err != nil {
 		return p.err()
 	}
@@ -482,4 +496,73 @@ func (p *sshProc) end() {
 			p.outW.Close()
 		}
 	})
+}
+
+// Shell is a shell, or a command, in a terminal on a host, over GoRex's
+// connection to it: a session of a plain host on Android.
+type Shell struct {
+	sess *ssh.Session
+	in   io.WriteCloser
+	out  io.Reader
+}
+
+// OpenShell runs command, or the user's login shell for "", on t in a
+// terminal of cols×rows. Logging in first when GoRex has no connection
+// to t, it says to out what ssh would say in its terminal, and asks
+// through ask.
+func OpenShell(t Target, command string, cols, rows int, out io.Writer, ask func(text, prompt string) (string, error)) (*Shell, error) {
+	c, err := client(t, out, ask, nil)
+	if err != nil {
+		return nil, err
+	}
+	s, err := c.NewSession()
+	if err != nil {
+		return nil, err
+	}
+	in, err := s.StdinPipe()
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	o, err := s.StdoutPipe()
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	modes := ssh.TerminalModes{ssh.ECHO: 1, ssh.TTY_OP_ISPEED: 38400, ssh.TTY_OP_OSPEED: 38400}
+	if err := s.RequestPty("xterm-256color", rows, cols, modes); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if command == "" {
+		err = s.Shell()
+	} else {
+		err = s.Start(command)
+	}
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	return &Shell{sess: s, in: in, out: o}, nil
+}
+
+func (s *Shell) Read(b []byte) (int, error)  { return s.out.Read(b) }
+func (s *Shell) Write(b []byte) (int, error) { return s.in.Write(b) }
+func (s *Shell) Close() error                { return s.sess.Close() }
+
+// Resize tells the host the terminal's new size.
+func (s *Shell) Resize(cols, rows int) error { return s.sess.WindowChange(rows, cols) }
+
+// Wait waits for the shell to end and returns its exit code: 255 when the
+// connection ended first, as ssh's.
+func (s *Shell) Wait() int {
+	err := s.sess.Wait()
+	var exit *ssh.ExitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &exit):
+		return exit.ExitStatus()
+	}
+	return 255
 }

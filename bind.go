@@ -255,9 +255,10 @@ var retryDelays = []time.Duration{1, 2, 4, 8}
 // background. For a host over ssh it shows the Connection Log until the
 // connection is made, which closes it unless the user opened it.
 func (a *App) startConnecting(win *mygo.Window, b binding, status string) {
-	if !localSessions && !b.remote {
-		// Android runs no sessions of its own (localSessions): its
-		// windows show a host's, over GoRex's server there.
+	if !localSessions && !b.host() {
+		// Android runs no sessions of this machine's (localSessions):
+		// its windows show a host's, of GoRex's server there or of
+		// plain ssh.
 		a.status, a.connDown = "", true
 		a.err, a.errAction, a.errRun = "GoRex on Android connects to the sessions of a host. Add one to start.", "Add Host…", func() { a.editHost("", false) }
 		return

@@ -94,6 +94,10 @@ func canUpgrade(exe string) error {
 // in the state file, which exe -server -resume reads. It returns only when
 // it could not, the server going on as it was.
 func (s *Server) upgrade(exe string) error {
+	if InProcess {
+		// Its sessions are the app's, which no other program takes on.
+		return fmt.Errorf("rex: a server in the app's process does not upgrade in place")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all := make([]*session, 0, len(s.order))

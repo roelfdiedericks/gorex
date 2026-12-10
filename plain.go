@@ -31,9 +31,14 @@ func (a *App) noFilesReason() string {
 // options, forwarding the agent as gorex ssh -A or -a, or the host's
 // switch, says, and the host's command, when it has one, in a terminal.
 func plainCommand(b binding) ([]string, error) {
-	ssh, err := openssh.Path()
-	if err != nil {
-		return nil, err
+	// On Android GoRex's own client runs it (plain_android.go), which
+	// reads the same command line.
+	ssh := "ssh"
+	if rex.Spawner == nil {
+		var err error
+		if ssh, err = openssh.Path(); err != nil {
+			return nil, err
+		}
 	}
 	r, saved := findRemote(b.target.Key())
 	opts := b.target.Opts
