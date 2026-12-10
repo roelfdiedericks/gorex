@@ -1185,6 +1185,14 @@ func (a *App) removeTab(t *Tab) {
 		a.renaming = nil
 	}
 	if len(a.tabs) == 0 {
+		if !newWindows {
+			// A phone's window can't close: a new tab on the host takes
+			// the last one's place, or, while the window connects, none.
+			if t := a.newTab(hostHome); t == nil {
+				a.changed()
+			}
+			return
+		}
 		a.changed()
 		a.save()
 		if a.win != nil {
