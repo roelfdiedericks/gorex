@@ -344,11 +344,15 @@ func (a *App) settingsPage(c *ui.Context, k *colors) {
 				}
 			})
 			where := "Defaults · " + thisMachine() + " · hosts that don't set a value use these"
-			if scope == scopeHost {
+			switch {
+			case scope == scopeHost:
 				where = "This window · " + hostLabel + " · set here, these apply to this host from any PC"
 				if a.client == nil {
 					where = "This window · " + hostLabel + " · not connected, so these settings can't be changed now"
 				}
+			case page == "Hosts" || page == "Keys":
+				// Lists, not values a host can set over.
+				where = "Defaults · " + thisMachine()
 			}
 			ui.Text(c, where).FontSize(12).TextColor(k.textFaint).SingleLine().Ellipsis("…")
 			if a.settingsErr != "" {

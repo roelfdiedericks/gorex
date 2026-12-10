@@ -577,6 +577,8 @@ func (a *App) hostsSection(c *ui.Context, k *colors) {
 						a.hostOpen = false
 						a.later(c, func() { a.switchTo(a.bind, true) })
 					}
+				} else if !newWindows {
+					slot()
 				} else if b := iconButton(c, k, "app-window", "Open in New Window", 24, 13).Tooltip("Open in New Window"); b.Clicked() {
 					a.hostOpen = false
 					if err := launchWindow(e.window); err != nil {
@@ -604,6 +606,10 @@ func (a *App) openHost(spec string) {
 		a.err = err.Error()
 	}
 }
+
+// newWindows is whether GoRex can open more windows: not on Android, where
+// it runs as one.
+const newWindows = runtime.GOOS != "android"
 
 // launchWindow opens another window, as another GoRex run with args: on
 // a host (ssh <destination>), a serial host (serial <key>), or on this

@@ -24,7 +24,7 @@ func (a *App) hostMenu(m *ui.Menu) {
 	if settings.Chosen() {
 		a.hostSettings()
 	}
-	if m.Item("Open in New Window").Chosen() {
+	if newWindows && m.Item("Open in New Window").Chosen() {
 		if err := launchWindow(a.windowArgs()); err != nil {
 			a.err = "Can't open a window: " + err.Error()
 		}
