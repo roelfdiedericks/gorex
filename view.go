@@ -109,6 +109,7 @@ func (a *App) view(c *ui.Context) {
 				a.tabContent(c, k, t)
 			}
 		})
+		a.keyBar(c, k)
 		if a.status != "" {
 			a.connectionBar(c, k)
 		}

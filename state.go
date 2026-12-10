@@ -349,6 +349,9 @@ type App struct {
 	// focusReq asks the view to give the keyboard focus to a pane's
 	// terminal.
 	focusReq *Pane
+	// keyMods are the modifiers the key bar of a phone holds for the
+	// next key, Ctrl or Alt (keybar.go).
+	keyMods ui.Modifiers
 	// elapsedDue tells that a frame is due in a second, for the live
 	// timers of surfaces (tsp_view.go); shimmerDue that one is due for
 	// the shimmers' next step (tsp_kinds.go).
@@ -833,6 +836,15 @@ func (a *App) attach(p *Pane, cols, rows int) {
 			// Typing in a pane makes this window the one in use.
 			a.claimSize(p)
 			return false
+		},
+		// The letter typed after the key bar's Ctrl or Alt goes with it.
+		OnText: func(text string) bool {
+			if a.keyMods == 0 || p.term == nil {
+				return false
+			}
+			took := a.barText(p.term, text)
+			update(func() {}) // the bar lets go of its key
+			return took
 		},
 		OnPasteStatus: func(pr terminal.PasteProgress) {
 			update(func() { a.pasteStatus(p, pr.Status, int(pr.Sent), int(pr.Total)) })
