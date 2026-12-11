@@ -160,8 +160,9 @@ func (e *upgradeLoopError) Error() string {
 // asking the user through login what ssh asks; with none, ssh asks
 // nothing. The link is nil for this machine's server. A server another
 // build of GoRex started is replaced by this build's, keeping its
-// sessions, unless guard says this window does so in a loop; a nil guard
-// leaves the server as it is. restart has it replaced even where that
+// sessions, when it is older (chooseServer), unless guard says this window
+// does so in a loop; a nil guard leaves the server as it is. One of a
+// newer protocol is not used. restart has it replaced even where that
 // ends its sessions. old tells that the server is another build's, which
 // was kept: where a release can't replace it without ending its
 // sessions, the window asks first (attachBinding).
@@ -200,7 +201,16 @@ func dialBinding(b binding, prog remote.Progress, login *askpass.Session, restar
 	if h, err = client.Hello(); err != nil {
 		return fail(err)
 	}
-	stale := !b.remote && staleServer(h) || b.remote && h.Exe != link.Exe()
+	other := !b.remote && staleServer(h) || b.remote && h.Exe != link.Exe()
+	choice := chooseServer(h, other, mygo.App.Version())
+	if choice == newerServer && !restart {
+		return fail(&remote.StopError{Reason: fmt.Sprintf("The session server on %s is from a newer GoRex (%s). Update GoRex to connect to it.", b.label(), h.GoRex)})
+	}
+	stale := choice == replaceServer
+	if other && !stale && !restart {
+		prog.Log(fmt.Sprintf("the server running on %s is from another build of GoRex (%s), not older than this one (%s); keeping it. Restart Session Server… in the palette replaces it with this build's.",
+			b.label(), h.GoRex, mygo.App.Version()))
+	}
 	if stale && !b.remote && runtime.GOOS == "windows" {
 		// This machine's server can't be replaced in place on Windows,
 		// and a new one ends the sessions: a release keeps the one
@@ -245,6 +255,36 @@ func dialBinding(b binding, prog remote.Progress, login *askpass.Session, restar
 		}
 	}
 	return client, link, h, false, nil
+}
+
+// serverChoice is what a window does with the server it connected to.
+type serverChoice int
+
+const (
+	keepServer serverChoice = iota
+	// replaceServer: this build's server takes its place (dialBinding).
+	replaceServer
+	// newerServer: its protocol is newer than this GoRex's, which can't
+	// use it.
+	newerServer
+)
+
+// chooseServer decides for a server that this build (of GoRex version
+// mine) connected to, whose hello is h, and which another build started
+// when other: it is replaced only when its protocol or its version of
+// GoRex is older, so that two windows of different builds of the same
+// version leave it be, rather than replace it back and forth, and an
+// older GoRex never replaces a newer server.
+func chooseServer(h rex.Hello, other bool, mine string) serverChoice {
+	switch {
+	case h.Version > rex.ProtocolVersion:
+		return newerServer
+	case !other:
+		return keepServer
+	case h.Version < rex.ProtocolVersion, rex.Older(h.GoRex, mine):
+		return replaceServer
+	}
+	return keepServer
 }
 
 // retryDelays are the waits between attempts to connect, the last one

@@ -15,6 +15,8 @@ import (
 	"hash/fnv"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -22,6 +24,51 @@ import (
 
 // ProtocolVersion changes whenever the wire protocol does.
 const ProtocolVersion = 10
+
+// Version is the version of GoRex this server is, as 0.1.26, which its
+// hello tells: the app sets it to its own, and the servers it copies to
+// hosts have it linked in (tools/remotepayload). A client replaces a
+// server of an older version only (Older).
+var Version string
+
+// Older reports whether version a of GoRex is older than b, by their
+// numbers, major, minor and patch: "" is older than any, as a server from
+// before servers told theirs, and what follows a "-" counts for nothing,
+// so a development build is as new as its version.
+func Older(a, b string) bool {
+	pa, okA := versionNumbers(a)
+	pb, okB := versionNumbers(b)
+	if !okB {
+		return false
+	}
+	if !okA {
+		return true
+	}
+	for i := range pa {
+		if pa[i] != pb[i] {
+			return pa[i] < pb[i]
+		}
+	}
+	return false
+}
+
+// versionNumbers parses "X.Y.Z", with anything after a "-" left out.
+func versionNumbers(v string) ([3]int, bool) {
+	var n [3]int
+	v, _, _ = strings.Cut(v, "-")
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return n, false
+	}
+	for i, p := range parts {
+		x, err := strconv.Atoi(p)
+		if err != nil || x < 0 {
+			return n, false
+		}
+		n[i] = x
+	}
+	return n, true
+}
 
 // BridgeReady starts the line a bridge prints before it multiplexes its
 // standard input and output; the rest of the line is its executable.
@@ -254,10 +301,13 @@ type Hello struct {
 	Started time.Time `json:"started"`
 	Host    HostInfo  `json:"host"`
 	// Exe is the server's executable, and ExeTime when it was modified
-	// last as the server started: a development build compares them with
-	// its own, to replace a server of an older build.
+	// last as the server started: a client tells by them a server another
+	// build of GoRex started.
 	Exe     string    `json:"exe,omitempty"`
 	ExeTime time.Time `json:"exeTime,omitzero"`
+	// GoRex is the server's version of GoRex (Version), "" for a server
+	// from before servers told it.
+	GoRex string `json:"gorex,omitempty"`
 }
 
 // HostInfo describes the machine the server runs on.

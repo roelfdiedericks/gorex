@@ -34,6 +34,10 @@ func main() {
 	if askpass.Active() {
 		os.Exit(askpass.Main(os.Args[1:]))
 	}
+	if rex.Version == "" {
+		// The app's own server: GoRex's version is the app's.
+		rex.Version = mygo.App.Version()
+	}
 	// -server runs the session server, and -server -resume <state> the one
 	// a server upgrading in place becomes; other arguments are AppKit's,
 	// as -NSWindowResizeTime, which it reads itself.
