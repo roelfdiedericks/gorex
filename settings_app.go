@@ -44,6 +44,14 @@ func (a *App) applySettings() {
 	}
 	applyAppearance(&a.eff)
 	openssh.SetAgent(a.eff.Hosts.Agent)
+	if on := is(a.eff.General.Backup); ownKeys && (a.backup == nil || *a.backup != on) {
+		// Android's backups: on GoRex's Android alone.
+		if err := mygo.SetBackup(on); err != nil {
+			a.settingsErr = "Can't change backups: " + err.Error()
+		} else {
+			a.backup = &on
+		}
+	}
 	if m := a.eff.Appearance.WindowMaterial; m != a.material && a.win != nil {
 		// Live on macOS; on Windows, between materials of a window made
 		// with one, and nothing in other windows until the next start.

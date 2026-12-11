@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -283,5 +284,49 @@ func TestRealSSH(t *testing.T) {
 	}
 	for _, p := range asked {
 		t.Logf("%v %q again=%v", p.Kind, p.Text, p.Again)
+	}
+}
+
+// TestListenRemovesStale checks that a server removes the sockets that
+// runs of GoRex left behind, as Android ends apps without Close, and keeps
+// those of windows still running.
+func TestListenRemovesStale(t *testing.T) {
+	dir := t.TempDir()
+	stale := filepath.Join(dir, "askpass-1.sock")
+	ln, err := net.Listen("unix", stale)
+	if err != nil {
+		t.Skip("no Unix sockets here:", err)
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	ln.Close()
+	live := filepath.Join(dir, "askpass-2.sock")
+	other, err := net.Listen("unix", live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	go func() {
+		for {
+			c, err := other.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+
+	s, err := Listen(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the stale socket is still there: %v", err)
+	}
+	if _, err := os.Stat(live); err != nil {
+		t.Errorf("another window's socket is gone: %v", err)
+	}
+	s.Close()
+	if _, err := os.Stat(s.path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Close left its socket: %v", err)
 	}
 }

@@ -14,17 +14,13 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/hashicorp/yamux"
 
 	"gorex/internal/askpass"
-	"gorex/internal/openssh"
 )
 
 // Target is a machine to reach over ssh: Spec as the user gave it, and
@@ -34,49 +30,18 @@ import (
 // sessions use the agent while the window is connected. Opts are more
 // options of every ssh to it, as -i, -p or -o, from the host's settings.
 // Dir is the folder the server lands in there, ~/.cache/gorex when "".
+// LoginKey names the key of GoRex's own it logs in with where it is its
+// own ssh client (keys.go), the default when "".
 type Target struct {
 	Spec, User, Host, Port string
 	Agent                  string
 	Opts                   []string
 	Dir                    string
+	LoginKey               string
 }
 
 // Key identifies the machine and account, however it was named.
 func (t Target) Key() string { return t.User + "@" + t.Host + ":" + t.Port }
-
-// Resolve asks ssh what spec, a destination as ssh takes it, stands for,
-// with the more options opts.
-func Resolve(spec string, opts []string) (Target, error) {
-	if spec == "" || strings.HasPrefix(spec, "-") || strings.ContainsFunc(spec, unicode.IsSpace) {
-		return Target{}, fmt.Errorf("not an ssh destination: %q", spec)
-	}
-	ssh, err := openssh.Path()
-	if err != nil {
-		return Target{}, err
-	}
-	cmd := exec.Command(ssh, slices.Concat([]string{"-G"}, opts, []string{"--", spec})...)
-	openssh.Detach(cmd)
-	out, err := cmd.CombinedOutput()
-	t := Target{Spec: spec, Opts: opts}
-	for l := range strings.SplitSeq(string(out), "\n") {
-		l = strings.TrimRight(l, "\r")
-		if v, ok := strings.CutPrefix(l, "user "); ok {
-			t.User = v
-		} else if v, ok := strings.CutPrefix(l, "hostname "); ok {
-			t.Host = v
-		} else if v, ok := strings.CutPrefix(l, "port "); ok {
-			t.Port = v
-		}
-	}
-	if t.User == "" || t.Host == "" || t.Port == "" {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" && err != nil {
-			msg = err.Error()
-		}
-		return Target{}, fmt.Errorf("ssh -G %s: %s", spec, msg)
-	}
-	return t, nil
-}
 
 // Link is a running bridge on a remote machine, over ssh.
 type Link struct {
@@ -163,7 +128,7 @@ func bridge(t Target, profile string, p Payload, logf func(string), login *askpa
 		if err != nil {
 			// Nothing reads its output any more: a host still printing
 			// would block on it and never exit by itself.
-			cmd.Process.Kill()
+			cmd.kill()
 		}
 		cmd.Wait()
 		timedOut := stop()
@@ -182,7 +147,7 @@ func bridge(t Target, profile string, p Payload, logf func(string), login *askpa
 		return nil, value, nil
 	}
 	stop()
-	conn := rwc{Reader: br, Writer: stdin, close: func() { cmd.Process.Kill() }}
+	conn := rwc{Reader: br, Writer: stdin, close: cmd.kill}
 	cfg := yamux.DefaultConfig()
 	// Pings every few seconds tell a link that stopped answering within
 	// the ping's timeout after, so that calls fail then, not later.
@@ -190,7 +155,7 @@ func bridge(t Target, profile string, p Payload, logf func(string), login *askpa
 	cfg.LogOutput = io.Discard
 	sess, err := yamux.Client(conn, cfg)
 	if err != nil {
-		cmd.Process.Kill()
+		cmd.kill()
 		cmd.Wait()
 		return nil, "", err
 	}

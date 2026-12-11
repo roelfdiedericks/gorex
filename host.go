@@ -143,7 +143,7 @@ func (a *App) hostChip(c *ui.Context, k *colors) {
 		})
 	})
 	ui.PopoverBase(c, chip, &a.hostOpen, func(panel ui.Element) {
-		panel.Margin(8, 0, 0, 0).Width(560).Radius(14).Background(k.panel).Border(1, k.panelBorder).
+		panel.Margin(8, 0, 0, 0).Width(fitWidth(c, 560)).Radius(14).Background(k.panel).Border(1, k.panelBorder).
 			Shadow(0, 12, 32, 0, k.shadowFocused).Clip()
 		// Taller than the window has room for under the title bar, as
 		// with many hosts, it scrolls.
@@ -216,8 +216,11 @@ func (a *App) hostPanel(c *ui.Context, k *colors, name, glyph string) {
 	})
 	switch {
 	case a.bind.plain:
-		ui.Text(c, "A plain ssh host. Its tabs run ssh on this PC, and GoRex doesn't show its files or git.").
-			FontSize(11.5).TextColor(k.textFaint).LineHeight(1.35)
+		what := "A plain ssh host. Its tabs run ssh on this PC, and GoRex doesn't show its files or git."
+		if !localSessions {
+			what = "A plain ssh host. Its tabs run in GoRex's own ssh client, and GoRex doesn't show its files or git."
+		}
+		ui.Text(c, what).FontSize(11.5).TextColor(k.textFaint).LineHeight(1.35)
 	case a.bind.serial != "":
 		ui.Text(c, "A serial port on this PC. Its session stays open while GoRex is closed. If the port is unplugged, the session waits for it to come back.").
 			FontSize(11.5).TextColor(k.textFaint).LineHeight(1.35)
@@ -241,8 +244,11 @@ func (a *App) hostPanel(c *ui.Context, k *colors, name, glyph string) {
 		row("Sessions", fmt.Sprintf("%d open, %d running a program", sessions, running))
 	})
 	if a.bind.plain {
-		ui.Text(c, "Sessions run in a server on this PC. If you quit GoRex, they keep running. When GoRex opens again, they come back as they were, as long as their connections are still up.").
-			FontSize(11.5).TextColor(k.textFaint).LineHeight(1.35)
+		what := "Sessions run in a server on this PC. If you quit GoRex, they keep running. When GoRex opens again, they come back as they were, as long as their connections are still up."
+		if !localSessions {
+			what = "Sessions run in GoRex. They end when their connections end, or when Android closes GoRex."
+		}
+		ui.Text(c, what).FontSize(11.5).TextColor(k.textFaint).LineHeight(1.35)
 		return
 	}
 	if a.bind.serial != "" {
@@ -360,8 +366,11 @@ func (a *App) hostsSection(c *ui.Context, k *colors) {
 	if pcGOOS == "" {
 		pcGOOS = runtime.GOOS
 	}
-	entries := []hostEntry{{glyph: hostGlyph(kindServer, a.pcHost.Model, pcGOOS, a.pcHost.Portable), title: thisMachine(), detail: "local sessions",
-		current: !a.bind.away(), open: func() { a.openHost("") }, pc: true}}
+	var entries []hostEntry
+	if localSessions {
+		entries = append(entries, hostEntry{glyph: hostGlyph(kindServer, a.pcHost.Model, pcGOOS, a.pcHost.Portable), title: thisMachine(), detail: "local sessions",
+			current: !a.bind.away(), open: func() { a.openHost("") }, pc: true})
+	}
 	listed := false
 	for _, r := range a.remotes {
 		cur := r.bindKey() == a.bind.key()
@@ -568,6 +577,8 @@ func (a *App) hostsSection(c *ui.Context, k *colors) {
 						a.hostOpen = false
 						a.later(c, func() { a.switchTo(a.bind, true) })
 					}
+				} else if !newWindows {
+					slot()
 				} else if b := iconButton(c, k, "app-window", "Open in New Window", 24, 13).Tooltip("Open in New Window"); b.Clicked() {
 					a.hostOpen = false
 					if err := launchWindow(e.window); err != nil {
@@ -596,6 +607,10 @@ func (a *App) openHost(spec string) {
 	}
 }
 
+// newWindows is whether GoRex can open more windows: not on Android, where
+// it runs as one.
+const newWindows = runtime.GOOS != "android"
+
 // launchWindow opens another window, as another GoRex run with args: on
 // a host (ssh <destination>), a serial host (serial <key>), or on this
 // machine's sessions for none.
@@ -618,6 +633,8 @@ func thisMachine() string {
 		return "This Mac"
 	case "windows":
 		return "This PC"
+	case "android":
+		return "This phone"
 	}
 	return "This computer"
 }

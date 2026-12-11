@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -130,9 +131,19 @@ func newSession(id string, o CreateOptions, emit func(Response), rs *resumeStore
 		name  string
 		token string
 	)
-	if o.Serial != nil {
+	switch {
+	case o.Serial != nil:
 		p, name = openSerial(*o.Serial), o.Serial.Path
-	} else {
+	case Spawner != nil:
+		t, err := Spawner(o.Command, cols, rows)
+		if err != nil {
+			return nil, err
+		}
+		p, name = spawned{t}, "ssh"
+		if len(o.Command) > 0 {
+			name = filepath.Base(o.Command[0])
+		}
+	default:
 		path, argv, shell, err := shellCommand(o.Command, o.Login)
 		if err != nil {
 			return nil, err
@@ -887,6 +898,11 @@ func (s *session) info() SessionInfo {
 	s.mu.Unlock()
 	if st, ok := s.p.(*serialTTY); ok {
 		in.Port, in.PortState, in.PortHost = st.status()
+		in.Idle, in.Program = true, s.shell
+		return in
+	}
+	if _, ok := s.p.(spawned); ok {
+		// No process of this machine's runs it.
 		in.Idle, in.Program = true, s.shell
 		return in
 	}

@@ -111,8 +111,9 @@ func main() {
 		} else {
 			a.err = "No serial host is named " + strings.Join(os.Args[2:], " ") + ". Add it with Add Host… and choose Serial port."
 		}
-	} else if a.eff.General.StartWith == "lastHost" {
-		// The host used last, as the settings say, when none is named.
+	} else if a.eff.General.StartWith == "lastHost" || runtime.GOOS == "android" {
+		// The host used last, as the settings say, when none is named;
+		// always on Android, which has no sessions of its own.
 		if rs := loadRemotes(); len(rs) > 0 && rs[0].Kind == kindSerial {
 			a.bind = serialBinding(rs[0])
 		} else if len(rs) > 0 {
@@ -138,6 +139,7 @@ func main() {
 			mygo.App.Quit()
 		}
 	})
+	a.watchAway()
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.saveNow()
 	})

@@ -128,19 +128,22 @@ func (a *App) cantRunDialog(c *ui.Context, k *colors) {
 		})
 	}
 	open := true
-	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(k.backdrop)
-		panel.Width(500).Radius(16).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).Padding(18, 20).Gap(12).Clip()
+	dialog(c, k, &open, 500, 0, func(box ui.Element) {
+		box.Padding(18, 20).Gap(12)
 		ui.Text(c, "GoRex's server can't run on "+q.b.label()).FontSize(14).FontWeight(700).TextColor(k.text)
 		ui.Text(c, q.reason).FontSize(12.5).TextColor(k.text).Selectable().LineHeight(1.45)
 		var why strings.Builder
 		if q.folders {
 			why.WriteString("Another folder on the host may allow programs to run. GoRex can try a few of your folders there (in /run/user, /var/tmp, /dev/shm and /tmp). ")
 		}
-		why.WriteString("With plain ssh, the host's tabs run ssh on this PC. GoRex doesn't show the host's files or git, and a tab's session ends when its connection ends. GoRex remembers your choice for this host. You can change it in Host Settings.")
+		if localSessions {
+			why.WriteString("With plain ssh, the host's tabs run ssh on this PC. GoRex doesn't show the host's files or git, and a tab's session ends when its connection ends. ")
+		} else {
+			why.WriteString("With plain ssh, the host's tabs run in GoRex's own ssh client. GoRex doesn't show the host's files or git, and a tab's session ends when its connection ends or when Android closes GoRex. ")
+		}
+		why.WriteString("GoRex remembers your choice for this host. You can change it in Host Settings.")
 		ui.Text(c, why.String()).FontSize(12.5).TextColor(k.textMuted).LineHeight(1.45)
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+		dialogButtons(c, func() {
 			if textButton(c, k, "Cancel").Clicked() {
 				end(nil)
 			}

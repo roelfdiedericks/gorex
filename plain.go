@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"time"
 
 	"gorex/internal/openssh"
 	"gorex/internal/rex"
@@ -31,9 +32,14 @@ func (a *App) noFilesReason() string {
 // options, forwarding the agent as gorex ssh -A or -a, or the host's
 // switch, says, and the host's command, when it has one, in a terminal.
 func plainCommand(b binding) ([]string, error) {
-	ssh, err := openssh.Path()
-	if err != nil {
-		return nil, err
+	// On Android GoRex's own client runs it (plain_android.go), which
+	// reads the same command line.
+	ssh := "ssh"
+	if rex.Spawner == nil {
+		var err error
+		if ssh, err = openssh.Path(); err != nil {
+			return nil, err
+		}
 	}
 	r, saved := findRemote(b.target.Key())
 	opts := b.target.Opts
@@ -77,7 +83,7 @@ func exitCode(client *rex.Client, sid string) int {
 // connects it again. Windows tells the code as 32 bits unsigned: ssh's -1
 // comes as 4294967295.
 func (a *App) sshEnded(p *Pane, code int) {
-	p.ended = true
+	p.ended, p.endedAt = true, time.Now()
 	if p.term != nil {
 		p.term.Feed(fmt.Appendf(nil, "\r\n\x1b[0;2m[ssh ended with code %d] Press Enter to connect again.\x1b[0m\r\n", int32(code)))
 	}

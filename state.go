@@ -220,7 +220,10 @@ type Pane struct {
 	restored bool
 	// ended marks the pane of a plain host whose ssh ended other than by
 	// logging out: it says so, and Enter connects it again (plain.go).
-	ended    bool
+	ended bool
+	// endedAt is when the ssh of a plain host ended (sshEnded), which
+	// comeBack starts again when it ended while GoRex was out of sight.
+	endedAt  time.Time
 	startDir string
 }
 
@@ -349,6 +352,25 @@ type App struct {
 	// focusReq asks the view to give the keyboard focus to a pane's
 	// terminal.
 	focusReq *Pane
+	// keyMods are the modifiers the key bar of a phone holds for the
+	// next key, Ctrl or Alt (keybar.go).
+	keyMods ui.Modifiers
+	// keyForm is the dialog of a key of GoRex's own being made, replaced,
+	// renamed or deleted; keyList the keys, keyErr why they can't be read,
+	// and keyUses how many saved hosts use each (keys_view.go).
+	keyForm *keyForm
+	keyList []remote.Key
+	keyErr  string
+	keyUses map[string]int
+	// backup is the backups of GoRex's data Android was last told to make,
+	// on or off (applySettings); nil before it is told.
+	backup *bool
+	// keeping is the host the foreground service keeps the connection
+	// to, "" while none runs (keepalive.go); awaySince is when GoRex left
+	// the screen, and lostAt when the window lost its connection.
+	keeping   string
+	awaySince time.Time
+	lostAt    time.Time
 	// elapsedDue tells that a frame is due in a second, for the live
 	// timers of surfaces (tsp_view.go); shimmerDue that one is due for
 	// the shimmers' next step (tsp_kinds.go).
@@ -834,6 +856,15 @@ func (a *App) attach(p *Pane, cols, rows int) {
 			a.claimSize(p)
 			return false
 		},
+		// The letter typed after the key bar's Ctrl or Alt goes with it.
+		OnText: func(text string) bool {
+			if a.keyMods == 0 || p.term == nil {
+				return false
+			}
+			took := a.barText(p.term, text)
+			update(func() {}) // the bar lets go of its key
+			return took
+		},
 		OnPasteStatus: func(pr terminal.PasteProgress) {
 			update(func() { a.pasteStatus(p, pr.Status, int(pr.Sent), int(pr.Total)) })
 		},
@@ -1163,6 +1194,14 @@ func (a *App) removeTab(t *Tab) {
 		a.renaming = nil
 	}
 	if len(a.tabs) == 0 {
+		if !newWindows {
+			// A phone's window can't close: a new tab on the host takes
+			// the last one's place, or, while the window connects, none.
+			if t := a.newTab(hostHome); t == nil {
+				a.changed()
+			}
+			return
+		}
 		a.changed()
 		a.save()
 		if a.win != nil {
@@ -1763,6 +1802,7 @@ func (a *App) poll(win *mygo.Window, client *rex.Client) {
 					return
 				}
 				a.logConn("lost the connection to " + a.bind.label())
+				a.lostAt = time.Now()
 				a.startConnecting(win, a.bind, "Lost the connection to "+a.bind.label()+" — reconnecting…")
 			})
 			return

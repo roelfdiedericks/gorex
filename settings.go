@@ -211,11 +211,18 @@ type General struct {
 	LogWhileConnecting *bool `json:"logWhileConnecting,omitempty" kind:"pc" label:"Show the Connection Log while connecting" group:"Hosts"`
 	// StartWith is "local" or "lastHost": what a window with no host named
 	// on the command line opens.
-	StartWith string `json:"startWith,omitempty" kind:"pc" label:"Open at start" group:"Hosts"`
+	StartWith string `json:"startWith,omitempty" kind:"pc" label:"Open at start" group:"Hosts" os:"windows,darwin,linux"`
 	// ServerFallback is what a window does when GoRex's server can't run
 	// on a host the user has not decided for: "ask"; "folders", which
 	// tries other folders there, then plain ssh; or "plain" (fallback.go).
 	ServerFallback string `json:"serverFallback,omitempty" kind:"pc" label:"When GoRex's server can't run on a host" group:"Hosts"`
+	// Backup lets Android back up GoRex's data, its keys too, to the
+	// user's Google account and to a new phone (mygo.SetBackup).
+	Backup *bool `json:"backup,omitempty" kind:"pc" label:"Back up GoRex's data to your Google account" group:"Backup" os:"android"`
+	// KeepConnections keeps the window's connection while the user is in
+	// other apps, with a foreground service and its notification
+	// (keepalive.go).
+	KeepConnections *bool `json:"keepConnections,omitempty" kind:"pc" label:"Keep connections when GoRex is in the background" group:"Hosts" os:"android"`
 }
 
 // Hosts are this PC's settings of the ssh to hosts, which the Hosts page
@@ -277,7 +284,7 @@ var builtin = Settings{
 	Shell: Shell{Login: on, StartIn: "current", Resume: "ask"},
 	General: General{
 		ConfirmClose: off, Notifications: off, Notify: on, NotifyAfter: 8, Attention: on, ReconnectAttempts: 5,
-		LogWhileConnecting: on, StartWith: "local", ServerFallback: "ask",
+		LogWhileConnecting: on, StartWith: "local", ServerFallback: "ask", Backup: on, KeepConnections: on,
 	},
 	Hosts: Hosts{Agent: "auto"},
 }

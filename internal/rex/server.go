@@ -35,6 +35,8 @@ type Server struct {
 	ln       net.Listener
 	lock     *os.File
 	exe      string
+	// dir is the server's directory, of its socket and documents.
+	dir      string
 	exeTime  time.Time
 	controls int
 	idleFrom time.Time
@@ -54,20 +56,19 @@ const idleTimeout = 10 * time.Minute
 
 // Serve runs the server until it is shut down: it returns an error at
 // once when another server already runs.
-func Serve() error { return serve("") }
+func Serve() error { return serve(Dir(), "") }
 
 // Resume runs the server that an upgrade in place made of the one before
 // it, which left its socket, lock and sessions in the process, as the
 // state file says.
-func Resume(state string) error { return serve(state) }
+func Resume(state string) error { return serve(Dir(), state) }
 
-func serve(state string) error {
+func serve(dir, state string) error {
 	libraryBeside()
-	dir := Dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	sock := SocketPath(Dir())
+	sock := SocketPath(dir)
 	var (
 		lock *os.File
 		ln   net.Listener
@@ -98,7 +99,7 @@ func serve(state string) error {
 	s := &Server{
 		sessions: map[string]*session{}, docs: map[string]json.RawMessage{}, started: time.Now(), ln: ln, lock: lock,
 		hostDone: make(chan struct{}), idleFrom: time.Now(), quit: make(chan struct{}), events: newEvents(),
-		resumes: newResumeStore(dir),
+		resumes: newResumeStore(dir), dir: dir,
 	}
 	s.exe, s.exeTime = Executable()
 	if st != nil {
@@ -533,7 +534,7 @@ func (s *Server) get(key string) (any, error) {
 	defer s.mu.Unlock()
 	d, ok := s.docs[key]
 	if !ok {
-		if b, err := os.ReadFile(filepath.Join(Dir(), key+".json")); err == nil && json.Valid(b) {
+		if b, err := os.ReadFile(filepath.Join(s.dir, key+".json")); err == nil && json.Valid(b) {
 			d = b
 		}
 		s.docs[key] = d
@@ -556,7 +557,7 @@ func (s *Server) set(key string, v json.RawMessage) error {
 	s.mu.Lock()
 	s.docs[key] = d
 	s.mu.Unlock()
-	path := filepath.Join(Dir(), key+".json")
+	path := filepath.Join(s.dir, key+".json")
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, d, 0o600); err != nil {
 		return err
@@ -572,8 +573,12 @@ func newID() string {
 
 // Spawn starts the server of directory dir in the background, as a
 // process of its own that outlives the app: the executable run with
-// -server, its GOREX_DIR dir.
+// -server, its GOREX_DIR dir; with InProcess, in this process.
 func Spawn(dir string) error {
+	if InProcess {
+		serveInProcess(dir)
+		return nil
+	}
 	exe, err := selfPath()
 	if err != nil {
 		return err
