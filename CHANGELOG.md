@@ -4,6 +4,22 @@ Each release's version is its heading in this file. The `version` in
 `mygo.json` must match the top heading. Otherwise `make website` refuses
 to build. It also refuses to build a version that is already published.
 
+## 0.1.28
+
+- Browser panes, on Windows: omp opens its pages in a browser pane
+  beside its tab and drives them there, as it does in Tern. This works
+  for omp in a session on this PC and on a host. A page omp opens takes
+  the focus, and its header shows that omp is driving it.
+- You can open a browser pane yourself with New Browser Pane in the
+  command palette, or with Open Link in GoRex on a link omp shows. It
+  has an address field and Back, Forward and Reload. Browser panes you
+  opened come back when GoRex starts again; those omp opened close.
+- omp on a host can use Chrome on your computer, with your logins: set
+  omp's browser to My Chrome in the host's settings. It needs omp's
+  Chrome extension on your computer (`omp browser-relay install`) and
+  omp 19.1 or later on the host. It is off by default, because other
+  users who can log in to the host could reach your Chrome too.
+
 ## 0.1.27
 
 - GoRex for Android, a preview: download it from the website's Android
