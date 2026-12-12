@@ -4,6 +4,27 @@ Each release's version is its heading in this file. The `version` in
 `mygo.json` must match the top heading. Otherwise `make website` refuses
 to build. It also refuses to build a version that is already published.
 
+## 0.1.27
+
+- GoRex for Android, a preview: download it from the website's Android
+  tab. On a phone it connects to your servers over ssh, and your
+  sessions run there. It has its own ssh, with keys it makes for the
+  phone (ECDSA P-384 by default) or keys you import, a row of keys the
+  phone's keyboard lacks (Esc, Tab, Ctrl, Alt, arrows), and it keeps
+  your connections open while you use other apps.
+- A narrow window, under 600 points wide, has a compact title bar: the
+  host, the command palette, New Tab and a menu. Dialogs open as sheets,
+  and Settings shows one page at a time.
+- GoRex now replaces the session server on a host only with a newer
+  version. Two copies of the same version, such as a development build
+  and the app, or the app on your computer and on your phone, no longer
+  replace each other's server back and forth. Restart Session Server…
+  in the command palette puts this copy's server there when you want
+  it. A server from a newer GoRex is left alone, and GoRex asks you to
+  update.
+- GoRex no longer leaves `askpass-*.sock` files behind in its folder
+  when it ends without closing.
+
 ## 0.1.26
 
 - Each editor pane remembers the files it showed, as a browser tab does.
