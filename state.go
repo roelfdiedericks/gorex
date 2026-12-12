@@ -674,6 +674,11 @@ func (a *App) startPane(dir string, cols, rows int, resume *rex.ResumeCommand) *
 		o.Serial = serialOptions(r)
 	default:
 		o.Resume = resume
+		if a.link != nil && a.link.Relay() {
+			// omp drives Chrome on this computer, whose relay the link
+			// forwards, rather than GoRex's browser panes.
+			o.Env = append(o.Env, "PI_BROWSER_RELAY=1")
+		}
 	}
 	if err != nil {
 		client = nil

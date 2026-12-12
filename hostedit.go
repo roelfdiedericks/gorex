@@ -36,11 +36,18 @@ type hostForm struct {
 	// key was copied, which its button then says.
 	loginKey  string
 	keyCopied bool
+	// chrome has omp on the host drive Chrome on this computer
+	// (savedRemote.OmpChrome), as the index of the choice of ompBrowsers.
+	chrome int
 }
 
 // hostKinds are the ways a host can be reached, as the host dialog
 // offers them.
 var hostKinds = []string{"GoRex's server", "Plain ssh", "Serial port"}
+
+// ompBrowsers are the browsers omp on a host can use, as the host dialog
+// offers them.
+var ompBrowsers = []string{"GoRex panes", "My Chrome"}
 
 const (
 	formServer = iota
@@ -57,6 +64,9 @@ func (a *App) editHost(key string, fromSettings bool) {
 		f.orig = r
 		f.label, f.target, f.identity, f.options = r.Label, r.Target, r.Identity, r.Options
 		f.serverDir, f.command, f.agent, f.loginKey = r.ServerDir, r.Command, r.ForwardAgent, r.LoginKey
+		if r.OmpChrome {
+			f.chrome = 1
+		}
 		switch r.Kind {
 		case kindPlain:
 			f.kind = formPlain
@@ -112,6 +122,7 @@ func (a *App) saveHost(f *hostForm, connect bool) {
 	}
 	r.ServerDir, r.Command = strings.TrimSpace(f.serverDir), strings.TrimSpace(f.command)
 	r.ForwardAgent = f.agent
+	r.OmpChrome = f.chrome == 1 && f.kind == formServer
 	r.Kind = kindServer
 	if f.kind == formPlain {
 		r.Kind = kindPlain
@@ -272,6 +283,16 @@ func (a *App) hostDialog(c *ui.Context, k *colors) {
 			case formServer:
 				row("Server folder", func() { input(&f.serverDir, "~/.cache/gorex", false) })
 				help("The folder on the host where GoRex keeps its server. Programs must be able to run there, so it can't be on a noexec mount. If GoRex creates the folder, only your user can use it.")
+				if localSessions {
+					row("omp's browser", func() { ui.Segmented(c, &f.chrome, ompBrowsers...) })
+					if f.chrome == 1 {
+						help("omp on the host uses Chrome on this PC, with your logins, through omp's Chrome extension (omp browser-relay install). GoRex carries it over the ssh connection while this window is connected. Other users who can log in to the host can reach it there too, so choose this only on a host that is yours alone. It takes effect when GoRex next connects, in new tabs.")
+					} else if browserPanes {
+						help("omp on the host opens its pages in GoRex's browser panes, beside its tab.")
+					} else {
+						help("omp on the host uses its own browser there.")
+					}
+				}
 			case formPlain:
 				row("Command", func() { input(&f.command, "the login shell", false) })
 				if f.orig.Note != "" {

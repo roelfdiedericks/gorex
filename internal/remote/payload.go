@@ -132,8 +132,13 @@ func (p Payload) forSystem(system string) (server, error) {
 // downloads one. A server that can't start says so on its error output
 // too, as the shell does when exec fails. On a host whose glibc is older
 // than the server's files need, it starts nothing and copies nothing: it
-// answers with the host's glibc and the one needed.
-func (p Payload) bridgeScript(profile, dir string) string {
+// answers with the host's glibc and the one needed. With relay, the
+// bridge forwards omp's browser relay of this computer (Link).
+func (p Payload) bridgeScript(profile, dir string, relay bool) string {
+	args := shQuote(profile)
+	if relay {
+		args += " relay"
+	}
 	var b strings.Builder
 	b.WriteString(`case "$(uname -s) $(uname -m)" in `)
 	for _, s := range p.servers {
@@ -151,7 +156,7 @@ func (p Payload) bridgeScript(profile, dir string) string {
 	b.WriteString(`if [ -n "$g" ]; then h=$(getconf GNU_LIBC_VERSION 2>/dev/null); h=${h#glibc }; ` +
 		`if [ -n "$h" ] && [ "$(printf '%s\n%s\n' "$g" "$h" | sort -t. -k1,1n -k2,2n | head -n 1)" != "$g" ]; then ` +
 		`echo "` + glibcMarker + `$h $g"; exit 0; fi; fi; `)
-	b.WriteString(`if [ -n "$id" ] && [ -x "$d/gorex" ] && ` + mine + `; then export MYGO_GHOSTTY_VT="$d/$lib"; exec "$d/gorex" -bridge ` + shQuote(profile) + `; fi; `)
+	b.WriteString(`if [ -n "$id" ] && [ -x "$d/gorex" ] && ` + mine + `; then export MYGO_GHOSTTY_VT="$d/$lib"; exec "$d/gorex" -bridge ` + args + `; fi; `)
 	b.WriteString(`if [ -z "$id" ]; then echo "host: GoRex has no server for $(uname -s) $(uname -m)" >&2; ` +
 		`elif [ -e "$d/gorex" ] && ! ` + mine + `; then echo "host: $c belongs to another user, so GoRex does not run a server from it" >&2; ` +
 		`elif [ -e "$d/gorex" ]; then echo "host: $d/gorex exists but cannot run:" >&2; ls -ld "$d" "$d/gorex" "$d/$lib" 2>&1 | sed 's/^/host: /' >&2; ` +

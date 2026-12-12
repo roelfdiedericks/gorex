@@ -43,7 +43,7 @@ func TestBridge(t *testing.T) {
 	c2sR, c2sW := io.Pipe()
 	s2cR, s2cW := io.Pipe()
 	bridged := make(chan error, 1)
-	go func() { bridged <- Bridge(c2sR, s2cW) }()
+	go func() { bridged <- Bridge(c2sR, s2cW, false) }()
 	br := bufio.NewReader(s2cR)
 	line, err := br.ReadString('\n')
 	if err != nil || !strings.HasPrefix(line, BridgeReady) {

@@ -25,6 +25,10 @@ type savedRemote struct {
 	Name         string    `json:"name,omitempty"`
 	LastUsed     time.Time `json:"lastUsed"`
 	ForwardAgent bool      `json:"forwardAgent,omitempty"`
+	// OmpChrome has omp on the host drive Chrome on this computer,
+	// through omp's extension, which the link forwards (remote.Link);
+	// otherwise omp uses GoRex's browser panes.
+	OmpChrome bool `json:"ompChrome,omitempty"`
 	// Kind is how the window reaches the host: kindServer, with GoRex's
 	// server there, kindPlain, with ssh alone, or kindSerial, a serial
 	// port of this machine's.
@@ -263,6 +267,13 @@ func findRemote(key string) (savedRemote, bool) {
 func forwardsAgent(key string) bool {
 	r, _ := findRemote(key)
 	return r.ForwardAgent
+}
+
+// ompChrome tells whether omp on the host of key drives Chrome on this
+// computer.
+func ompChrome(key string) bool {
+	r, _ := findRemote(key)
+	return r.OmpChrome && localSessions
 }
 
 func forgetRemote(key string) {

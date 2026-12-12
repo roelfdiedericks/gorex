@@ -49,6 +49,10 @@ func (a *App) view(c *ui.Context) {
 	focused := a.win == nil || a.win.IsFocused()
 	a.gainedFocus = focused && !a.focusedWin
 	a.focusedWin = focused
+	if l := a.link; a.gainedFocus && l != nil && l.Relay() {
+		// omp on the host takes Chrome of the window used last.
+		go l.RelayFocused()
+	}
 	a.dragGone(c)
 	a.frame++
 	if now := c.Now(); !now.Equal(a.drawnAt) {
