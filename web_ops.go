@@ -104,8 +104,8 @@ func (a *App) webShown(p *Pane) bool { return p.drawn == a.frame && a.tab() == p
 
 // webOpen opens a page for a program, docked beside the pane of the
 // session it runs in: right of it, or below it for how "below". The
-// program's pane keeps the focus. A window that does not show the
-// session lets another answer.
+// page takes the focus, as a docked block does in Tern. A window that
+// does not show the session lets another answer.
 func (a *App) webOpen(client *rex.Client, call rex.BrowserCall) {
 	reply := func(answer json.RawMessage) {
 		go client.BrowserAnswer(rex.BrowserAnswer{Req: call.Req, Answer: answer})
@@ -139,12 +139,7 @@ func (a *App) webOpen(client *rex.Client, call rex.BrowserCall) {
 	w.mu.Lock()
 	w.block, w.owner, w.driven, w.policy = call.Block, call.SID, true, "default"
 	w.mu.Unlock()
-	t := owner.Tab
 	a.splitWith(owner, p, o.How == "below")
-	t.setFocus(owner)
-	if a.tab() == t {
-		a.focusReq = owner
-	}
 	go func() {
 		select {
 		case <-w.ready:
