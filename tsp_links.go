@@ -109,6 +109,11 @@ func (a *App) tspLinkMenu(el ui.Element, href string) {
 		if m.Item("Open Link").Chosen() {
 			mygo.Shell.OpenExternal(href)
 		}
+		if webURL(href) && browserPanes && m.Item("Open Link in GoRex").Chosen() {
+			if t := a.tab(); t != nil {
+				a.openWebBeside(t.treeFocus(), href)
+			}
+		}
 		if m.Item("Copy Link").Chosen() {
 			a.copyLink(href)
 		}

@@ -48,6 +48,11 @@ type Server struct {
 	agents agentRelay
 	// resumes keeps the programs' resume commands (resume.go).
 	resumes *resumeStore
+	// browser routes the browser ops of the sessions' programs to the
+	// windows (browser.go).
+	browser *browserHub
+	// browserPath is the browser socket, "" when it has none.
+	browserPath string
 }
 
 // idleTimeout is how long a server with no sessions and no app waits
@@ -100,6 +105,13 @@ func serve(dir, state string) error {
 		sessions: map[string]*session{}, docs: map[string]json.RawMessage{}, started: time.Now(), ln: ln, lock: lock,
 		hostDone: make(chan struct{}), idleFrom: time.Now(), quit: make(chan struct{}), events: newEvents(),
 		resumes: newResumeStore(dir), dir: dir,
+	}
+	s.browser = newBrowserHub(s)
+	if bl, path, err := listenBrowser(dir); err != nil {
+		log.Printf("rex: no browser socket: %v", err)
+	} else {
+		s.browserPath = path
+		go s.browser.serve(bl)
 	}
 	s.exe, s.exeTime = Executable()
 	if st != nil {
@@ -229,6 +241,7 @@ func (s *Server) control(conn net.Conn, r *bufio.Reader, first []byte) {
 	ctl := &control{reply: reply}
 	s.events.add(ctl)
 	defer s.events.remove(ctl)
+	defer s.browser.dropControl(ctl)
 	line := first
 	for {
 		var req Request
@@ -250,6 +263,21 @@ func (s *Server) control(conn net.Conn, r *bufio.Reader, first []byte) {
 			case "unwatch":
 				s.events.unwatch(ctl, req.Path)
 				reply(Response{ID: req.ID})
+			case "browserWindow":
+				// A window, which takes browser ops.
+				s.events.mu.Lock()
+				ctl.windows = true
+				s.events.mu.Unlock()
+				reply(Response{ID: req.ID})
+			case "browserAnswer":
+				var a BrowserAnswer
+				err := json.Unmarshal(req.Value, &a)
+				if err == nil {
+					s.browser.answer(ctl, a)
+				}
+				reply(s.answer(req, nil, err))
+			case "browserBlock":
+				reply(s.answer(req, s.browser.newBlock(ctl), nil))
 			default:
 				reply(s.request(req))
 			}
@@ -313,6 +341,10 @@ func (s *Server) do(req Request) (any, error) {
 			o = *req.Create
 		}
 		id := newID()
+		if s.browserPath != "" {
+			// omp drives the windows' browser panes through it, as Tern's.
+			o.Env = append(slices.Clip(o.Env), BrowserSocketEnv+"="+s.browserPath, BrowserPaneEnv+"="+PaneOf(id))
+		}
 		ss, err := newSession(id, o, s.events.send, s.resumes)
 		if err != nil {
 			return nil, err

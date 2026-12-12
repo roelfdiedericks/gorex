@@ -297,6 +297,8 @@ func paneProgram(p *Pane) program {
 			return editorTile
 		}
 		return fileTile
+	case paneWeb:
+		return webTile
 	}
 	if p.info.Idle || p.info.Program == "" {
 		return programOf(p.info.Shell)
@@ -309,6 +311,7 @@ var (
 	browserTile = program{Name: "Files", Glyph: "folder-tree", TileBg: ui.Hex("#2b3a4a"), TileFg: ui.Hex("#9ecbff")}
 	editorTile  = program{Name: "Editor", Glyph: "file-code", TileBg: ui.Hex("#2a2f3a"), TileFg: ui.Hex("#c8d3f5")}
 	fileTile    = program{Name: "File", Glyph: "file", TileBg: ui.Hex("#2a2f3a"), TileFg: ui.Hex("#c8d3f5")}
+	webTile     = program{Name: "Browser", Glyph: "globe", TileBg: ui.Hex("#24384a"), TileFg: ui.Hex("#9ecbff")}
 )
 
 // drawTile draws a program's tile: a rounded card of its color with a

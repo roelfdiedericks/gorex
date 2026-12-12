@@ -21,6 +21,9 @@ const maxWatches = 512
 type control struct {
 	reply   func(Response)
 	watches map[string]bool // directories this connection watches
+	// windows tells that a window holds the connection, which takes the
+	// browser ops of the sessions' programs (browser.go).
+	windows bool
 }
 
 // events is the server's event side: the connections to tell, the

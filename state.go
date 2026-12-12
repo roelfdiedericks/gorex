@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log"
@@ -65,6 +66,7 @@ const (
 	paneTerminal paneKind = iota // a terminal on a session of the server
 	paneBrowser                  // the file browser of an editor tab
 	paneEditor                   // a file in the code editor
+	paneWeb                      // a web page in GoRex's browser (web.go)
 )
 
 // Pane is a terminal attached to a session of the server, or a file
@@ -191,6 +193,8 @@ type Pane struct {
 	// files is a browser pane's tree, and edit an editor pane's file.
 	files *browserState
 	edit  *fileView
+	// web is a browser pane's page (web.go).
+	web *webPane
 	// back and fwd are an editor pane's history, as a browser tab's: the
 	// files it showed before the one it shows, the last nearest, and
 	// those Back left, the last nearest (editor_history.go).
@@ -1081,6 +1085,9 @@ func (a *App) closePane(p *Pane) {
 		a.dropPreview(p.edit)
 		p.edit.gone = true
 	}
+	if p.Kind == paneWeb {
+		a.dropWeb(p)
+	}
 	if sid := p.SID; sid != "" {
 		c := a.client
 		go c.Kill(sid)
@@ -1225,6 +1232,9 @@ func (a *App) closeTab(t *Tab) {
 		if p.Kind == paneEditor {
 			a.dropPreview(p.edit)
 			p.edit.gone = true
+		}
+		if p.Kind == paneWeb {
+			a.dropWeb(p)
 		}
 		if p.SID != "" {
 			go a.client.Kill(p.SID)
@@ -1404,6 +1414,8 @@ func (p *Pane) label() (name, detail string) {
 		return "files", shortDir(p.files.root)
 	case paneEditor:
 		return p.edit.label()
+	case paneWeb:
+		return p.web.label()
 	}
 	if in := p.info; in.Port != "" {
 		// A serial port's session: the port, and how it is.
@@ -1574,6 +1586,9 @@ type savedNode struct {
 	// Path and Mode are an editor pane's file and "editor" or "changes".
 	Path     string     `json:"path,omitempty"`
 	Mode     string     `json:"mode,omitempty"`
+	// Web is a browser pane's address: one the user opened, as those a
+	// program opened close with the window.
+	Web      string     `json:"web,omitempty"`
 	// Term is a terminal of an editor tab, whose panes are otherwise
 	// editors.
 	Term     bool       `json:"term,omitempty"`
@@ -1591,6 +1606,14 @@ func (a *App) snapshot() savedLayout {
 			if p.Kind == paneEditor {
 				return &savedNode{Path: p.edit.path, Mode: p.edit.mode}
 			}
+			if p.Kind == paneWeb {
+				p.web.mu.Lock()
+				defer p.web.mu.Unlock()
+				if p.web.owner != "" || p.web.url == "" {
+					return nil
+				}
+				return &savedNode{Web: p.web.url}
+			}
 			s := &savedNode{SID: p.SID, Dir: p.info.Dir, Term: p.Tab.Kind == paneEditor}
 			if s.Dir == "" {
 				s.Dir = p.startDir
@@ -1600,10 +1623,22 @@ func (a *App) snapshot() savedLayout {
 			}
 			return s
 		}
-		return &savedNode{Vertical: n.Vertical, Ratio: n.Ratio, A: save(n.A), B: save(n.B)}
+		// A side that saves nothing, a program's page, leaves the other.
+		sa, sb := save(n.A), save(n.B)
+		if sa == nil || sb == nil {
+			return cmp.Or(sa, sb)
+		}
+		return &savedNode{Vertical: n.Vertical, Ratio: n.Ratio, A: sa, B: sb}
 	}
-	for _, t := range a.tabs {
+	for i, t := range a.tabs {
 		st := savedTab{Name: t.Name, Root: save(t.Root), Zoom: t.Zoom != nil}
+		if st.Root == nil {
+			// A tab of programs' pages only, which close with the window.
+			if i < a.active {
+				l.Active--
+			}
+			continue
+		}
 		st.Focus = max(slices.Index(t.panes(), t.Focus), 0)
 		if t.Browser != nil {
 			if t.Kind == paneEditor {
@@ -1665,6 +1700,12 @@ func (a *App) restore() bool {
 		if s.A == nil || s.B == nil {
 			var p *Pane
 			switch {
+			case s.Web != "" && browserPanes:
+				if p = a.newWebPane(s.Web); p != nil {
+					a.registerWeb(p)
+					break
+				}
+				p = a.newPane(hostHome, 80, 24)
 			case t.Kind == paneEditor && !s.Term || s.Path != "":
 				// An editor: of an editor tab, or a file kept beside a
 				// terminal (Keep in the file popup).
@@ -1704,6 +1745,9 @@ func (a *App) restore() bool {
 		return n
 	}
 	for _, st := range l.Tabs {
+		if !browserPanes {
+			st.Root = withoutWebs(st.Root)
+		}
 		if st.Root == nil {
 			continue
 		}
@@ -1834,6 +1878,18 @@ func (a *App) poll(win *mygo.Window, client *rex.Client) {
 				win.Update(func() {
 					if a.win == win && a.client == client {
 						a.sessionNotice(ev.Path, n)
+					}
+				})
+			case "browser":
+				var call rex.BrowserCall
+				if json.Unmarshal(ev.Data, &call) != nil {
+					break
+				}
+				win.Update(func() {
+					if a.win == win && a.client == client {
+						a.browserCall(client, call)
+					} else {
+						go client.BrowserAnswer(rex.BrowserAnswer{Req: call.Req, Skip: true})
 					}
 				})
 			}

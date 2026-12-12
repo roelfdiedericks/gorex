@@ -422,6 +422,27 @@ func (c *Client) GitStatus(path string) (st GitStatus, err error) {
 	return
 }
 
+// BrowserWindow tells the server that this connection is a window's,
+// which takes the browser ops of the sessions' programs: "browser"
+// events, each a BrowserCall, which BrowserAnswer answers.
+func (c *Client) BrowserWindow() error { return c.call(Request{Op: "browserWindow"}, nil) }
+
+// BrowserAnswer answers a BrowserCall.
+func (c *Client) BrowserAnswer(a BrowserAnswer) error {
+	b, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	return c.call(Request{Op: "browserAnswer", Value: b}, nil)
+}
+
+// BrowserBlock gives a page the window opened for the user a block, the
+// number the sessions' programs know it by.
+func (c *Client) BrowserBlock() (block int64, err error) {
+	err = c.call(Request{Op: "browserBlock"}, &block)
+	return
+}
+
 func (c *Client) Shutdown() error { return c.call(Request{Op: "shutdown"}, nil) }
 
 func (c *Client) Close() error { return c.conn.Close() }

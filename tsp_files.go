@@ -153,6 +153,9 @@ func (a *App) tspLinkItems(m *ui.Menu, p *Pane, dest string) {
 	if webURL(dest) && m.Item("Open Link").Chosen() {
 		mygo.Shell.OpenExternal(dest)
 	}
+	if webURL(dest) && browserPanes && m.Item("Open Link in GoRex").Chosen() {
+		a.openWebBeside(p, dest)
+	}
 	if m.Item("Copy Link").Chosen() {
 		a.copyLink(dest)
 	}

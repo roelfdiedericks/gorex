@@ -493,6 +493,11 @@ func (a *App) attachBinding(win *mygo.Window, b binding, gen int64, client *rex.
 	}
 	a.changed()
 	go a.poll(win, client)
+	if browserPanes {
+		// The window takes the browser ops of the sessions' programs,
+		// as Tern's does; an older server does not know them.
+		go client.BrowserWindow()
+	}
 	if !b.host() || b.plain {
 		// The server is this machine's: of its own sessions, a serial
 		// port's, or a plain host's.
@@ -529,6 +534,9 @@ func (a *App) detachAll() {
 			p.closed = true
 			if p.term != nil {
 				p.term.Close() // detaches: the session goes on
+			}
+			if p.Kind == paneWeb {
+				a.dropWeb(p)
 			}
 		}
 	}

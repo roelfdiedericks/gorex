@@ -502,6 +502,13 @@ func (a *App) paneCard(c *ui.Context, k *colors, t *Tab, p *Pane) ui.Element {
 			a.fileViewUI(c, k, p.edit, a.paneHost(t, p, focused, hovered))
 			return
 		}
+		if p.Kind == paneWeb {
+			a.webHeader(c, k, t, p, focused, hovered)
+			ui.Column(c).Grow(1).MinHeight(0).Padding(0, 5, 6, 5).Children(func() {
+				a.webBody(c, t, p)
+			})
+			return
+		}
 		if p.Kind == paneBrowser {
 			a.browserHeader(c, k, t, p, focused, hovered)
 		} else {
@@ -638,6 +645,12 @@ func (a *App) paneCard(c *ui.Context, k *colors, t *Tab, p *Pane) ui.Element {
 			t.setFocus(p)
 			a.focusReq = p
 		}
+	}
+	// The page of a browser pane keeps the keyboard until a pane takes
+	// it, which a press inside a terminal's surfaces does not do.
+	if f := t.Focus; f != nil && f != p && f.Kind == paneWeb && card.PressedInside() {
+		t.setFocus(p)
+		a.focusReq = p
 	}
 	return card
 }
