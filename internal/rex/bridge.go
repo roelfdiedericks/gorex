@@ -12,8 +12,6 @@ import (
 // Bridge serves a client at the other end of r and w, as ssh's stdin and
 // stdout: every stream the client opens becomes a connection to the
 // server, started when none runs. It returns once the client is gone.
-// It forwards omp's browser relay on the client's computer to this host
-// while the client asks it to (relay.go).
 //
 // The ssh agent forwarded to this connection, if any (SSH_AUTH_SOCK), is
 // the connection's: the server, which outlives it, does not inherit it,
@@ -43,7 +41,6 @@ func Bridge(r io.Reader, w io.Writer) error {
 		return err
 	}
 	defer sess.Close()
-	serveRelay(sess, done)
 	// Dialing per stream starts the server again when it died, as after
 	// a development build restarted it.
 	dial := LocalDialer(Dir())
