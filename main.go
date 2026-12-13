@@ -192,6 +192,10 @@ func (a *App) open() {
 		// The material behind the window, where the view draws no
 		// background; a Windows window is made with it, or never has one.
 		Vibrancy: mygo.Vibrancy(a.eff.Appearance.WindowMaterial),
+		// On a Mac, the click that brings the window to the front only
+		// activates it, as in other Mac apps. Without this, that click
+		// reached an open dialog's backdrop and closed the dialog.
+		ConsumeActivationClick: runtime.GOOS == "darwin",
 	}
 	a.material = a.eff.Appearance.WindowMaterial
 	if ownControls {
