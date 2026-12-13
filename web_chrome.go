@@ -286,12 +286,23 @@ type chromePane struct {
 	pic    *ui.Bitmap
 	picAt  time.Time
 	// drawn is when the pane was last drawn, picked when it was last
-	// asked to bring its tab to the front of its window.
+	// asked to bring its tab to the front of its window, and fps how many
+	// pictures a second the live view takes (Settings › Browser).
 	drawn  atomic.Int64
 	picked time.Time
+	fps    atomic.Int32
 	wake   chan struct{}
 	stop   chan struct{}
 	once   sync.Once
+	// input are the user's mouse and keys for the tab, sent in order;
+	// view the tab's viewport in CSS pixels, which the picture shows.
+	input   chan map[string]any
+	viewMu  sync.Mutex
+	viewW   float64
+	viewH   float64
+	buttons int
+	// live is the live view's picture, for its size in input callbacks.
+	live ui.Handle
 }
 
 // wakeUp asks for a new picture soon.
@@ -397,7 +408,8 @@ func (a *App) chromeOpen(client *rex.Client, call rex.BrowserCall, owner *Pane, 
 	name, group := a.eff.Browser.ChromeProfile, a.hostName()
 	tab := newChromeTab()
 	cp := &chromePane{tab: tab, profile: name, group: group, status: "Opening the page in Chrome…",
-		wake: make(chan struct{}, 1), stop: make(chan struct{})}
+		wake: make(chan struct{}, 1), stop: make(chan struct{}), input: make(chan map[string]any, 256)}
+	cp.fps.Store(int32(a.eff.Browser.LivePictures))
 	w := &webPane{page: tab, chrome: cp, ready: make(chan struct{}), address: shownAddress(rawURL), url: rawURL,
 		contexts: map[int]webContext{}, frames: map[string]string{}, frameURL: map[string]string{},
 		block: call.Block, owner: call.SID, driven: true, policy: "default"}
@@ -577,44 +589,241 @@ func (w *webPane) chromeDownloads(dir string) error {
 	return nil
 }
 
-// chromePictures takes pictures of the tab while its pane shows: when the
-// page changes, and every few seconds, but only while the tab is the one
-// its Chrome window shows, as Chrome gives no pictures of others.
+// chromePictures is the live view: it takes pictures of the tab while its
+// pane shows, fps a second, but only while the tab is the one its Chrome
+// window shows, as Chrome gives no pictures of others. It also sends the
+// user's input to the tab, in order.
 func (a *App) chromePictures(p *Pane) {
 	cp := p.web.chrome
-	tick := time.NewTicker(3 * time.Second)
-	defer tick.Stop()
+	go cp.sendInput()
+	var measured time.Time
+	for {
+		fps := min(max(int(cp.fps.Load()), 1), 24)
+		start := time.Now()
+		if time.Since(time.Unix(0, cp.drawn.Load())) < 1500*time.Millisecond && cp.tab.shown() {
+			if time.Since(measured) > time.Second {
+				measured = time.Now()
+				cp.measure()
+			}
+			if bm := cp.picture(); bm != nil {
+				a.update(func() { cp.pic, cp.picAt = bm, time.Now() })
+			}
+		} else {
+			fps = 2
+		}
+		select {
+		case <-cp.stop:
+			return
+		case <-cp.wake:
+		case <-time.After(time.Second/time.Duration(fps) - time.Since(start)):
+		}
+	}
+}
+
+// picture is a picture of the tab's viewport, nil when Chrome gives none.
+func (cp *chromePane) picture() *ui.Bitmap {
+	raw, err := cp.tab.devtoolsWithin("Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 70, "optimizeForSpeed": true}, 10*time.Second)
+	if err != nil {
+		return nil
+	}
+	var r struct {
+		Data string `json:"data"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return nil
+	}
+	b, err := base64.StdEncoding.DecodeString(r.Data)
+	if err != nil {
+		return nil
+	}
+	bm, err := ui.DecodeBitmapScaled(b, 1600)
+	if err != nil {
+		return nil
+	}
+	return bm
+}
+
+// measure finds the size of the tab's viewport in CSS pixels, which the
+// pane's mouse positions are scaled to.
+func (cp *chromePane) measure() {
+	raw, err := cp.tab.devtoolsWithin("Page.getLayoutMetrics", nil, 10*time.Second)
+	if err != nil {
+		return
+	}
+	var m layout
+	if json.Unmarshal(raw, &m) != nil || m.Viewport.ClientWidth <= 0 {
+		return
+	}
+	cp.viewMu.Lock()
+	cp.viewW, cp.viewH = m.Viewport.ClientWidth, m.Viewport.ClientHeight
+	cp.viewMu.Unlock()
+}
+
+// sendInput sends the user's input to the tab, in the order it came,
+// until the pane closes.
+func (cp *chromePane) sendInput() {
 	for {
 		select {
 		case <-cp.stop:
 			return
-		case <-tick.C:
-		case <-cp.wake:
-			time.Sleep(300 * time.Millisecond)
+		case ev := <-cp.input:
+			method := ev["method"].(string)
+			delete(ev, "method")
+			cp.tab.devtoolsWithin(method, ev, 10*time.Second)
+			if ev["type"] != "mouseMoved" {
+				cp.wakeUp()
+			}
 		}
-		if time.Since(time.Unix(0, cp.drawn.Load())) > 1500*time.Millisecond || !cp.tab.shown() {
-			continue
-		}
-		raw, err := cp.tab.devtoolsWithin("Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 70}, 10*time.Second)
-		if err != nil {
-			continue
-		}
-		var r struct {
-			Data string `json:"data"`
-		}
-		if json.Unmarshal(raw, &r) != nil {
-			continue
-		}
-		b, err := base64.StdEncoding.DecodeString(r.Data)
-		if err != nil {
-			continue
-		}
-		bm, err := ui.DecodeBitmapScaled(b, 1600)
-		if err != nil {
-			continue
-		}
-		a.update(func() { cp.pic, cp.picAt = bm, time.Now() })
 	}
+}
+
+// queue queues a DevTools input call for the tab; input beyond what the
+// queue holds is dropped rather than held up.
+func (cp *chromePane) queue(method string, params map[string]any) {
+	params["method"] = method
+	select {
+	case cp.input <- params:
+	default:
+	}
+}
+
+// chromeInput passes the user's input on the live view, w by h DIPs, to
+// the tab: the mouse at the same place of its viewport, the wheel, keys,
+// text and edit commands. On the main thread.
+func (cp *chromePane) chromeInput(ev ui.InputEvent, w, h float32) bool {
+	if cp.gone || w <= 0 || h <= 0 {
+		return false
+	}
+	cp.viewMu.Lock()
+	vw, vh := cp.viewW, cp.viewH
+	cp.viewMu.Unlock()
+	if vw <= 0 {
+		return false
+	}
+	x, y := float64(ev.X)/float64(w)*vw, float64(ev.Y)/float64(h)*vh
+	mods := 0
+	if ev.Mods&ui.Alt != 0 {
+		mods |= 1
+	}
+	if ev.Mods&ui.Ctrl != 0 {
+		mods |= 2
+	}
+	if ev.Mods&ui.Super != 0 {
+		mods |= 4
+	}
+	if ev.Mods&ui.Shift != 0 {
+		mods |= 8
+	}
+	button := map[int]string{0: "left", 1: "right", 2: "middle"}[ev.Button]
+	bit := map[int]int{0: 1, 1: 2, 2: 4}[ev.Button]
+	switch ev.Kind {
+	case ui.InputPointerDown, ui.InputPointerUp:
+		typ := "mousePressed"
+		if ev.Kind == ui.InputPointerDown {
+			cp.buttons |= bit
+		} else {
+			typ = "mouseReleased"
+			cp.buttons &^= bit
+			if ev.Canceled {
+				return true
+			}
+		}
+		cp.queue("Input.dispatchMouseEvent", map[string]any{"type": typ, "x": x, "y": y, "button": button,
+			"buttons": cp.buttons, "clickCount": max(ev.Clicks, 1), "modifiers": mods})
+		return true
+	case ui.InputPointerMove:
+		cp.queue("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": y, "button": "none",
+			"buttons": cp.buttons, "modifiers": mods})
+		return true
+	case ui.InputScroll:
+		cp.queue("Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": x, "y": y,
+			"deltaX": float64(ev.DX) / float64(w) * vw, "deltaY": float64(ev.DY) / float64(h) * vh, "modifiers": mods})
+		return true
+	case ui.InputText:
+		cp.queue("Input.insertText", map[string]any{"text": ev.Text})
+		return true
+	case ui.InputCommand:
+		switch ev.Text {
+		case "copy", "cut", "paste", "selectAll", "undo", "redo":
+			cp.queue("Input.dispatchKeyEvent", map[string]any{"type": "rawKeyDown", "commands": []string{ev.Text}})
+			cp.queue("Input.dispatchKeyEvent", map[string]any{"type": "keyUp"})
+			return true
+		}
+		return false
+	case ui.InputKeyDown, ui.InputKeyUp:
+		key, code, typing := domKey(ev.Key)
+		if key == "" || typing && mods&(1|2|4) == 0 {
+			// What a key types comes as InputText.
+			return false
+		}
+		vk := virtualKey(key, code)
+		params := map[string]any{"type": "keyUp", "key": key, "code": code, "modifiers": mods,
+			"windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}
+		if ev.Kind == ui.InputKeyDown {
+			params["type"], params["autoRepeat"] = "rawKeyDown", ev.Repeat
+			if key == "Enter" && mods&(1|2|4) == 0 {
+				params["type"], params["text"], params["unmodifiedText"] = "keyDown", "\r", "\r"
+			}
+			if mods&(2|4) != 0 {
+				// The edit shortcuts do what they do in Chrome.
+				if cmd := map[string]string{"a": "selectAll", "c": "copy", "v": "paste", "x": "cut", "z": "undo", "y": "redo"}[key]; cmd != "" {
+					params["commands"] = []string{cmd}
+				}
+			}
+		}
+		cp.queue("Input.dispatchKeyEvent", params)
+		return true
+	}
+	return false
+}
+
+// domKey is the DOM's name of a key and of its place, and whether it
+// types text: "" for a key GoRex does not pass on.
+func domKey(k ui.Key) (key, code string, typing bool) {
+	switch {
+	case k >= ui.KeyA && k <= ui.KeyZ:
+		c := string(rune('a' + int(k-ui.KeyA)))
+		return c, "Key" + strings.ToUpper(c), true
+	case k >= ui.Key0 && k <= ui.Key0+9:
+		c := string(rune('0' + int(k-ui.Key0)))
+		return c, "Digit" + c, true
+	case k >= ui.KeyF1 && k <= ui.KeyF12:
+		f := fmt.Sprintf("F%d", int(k-ui.KeyF1)+1)
+		return f, f, false
+	}
+	switch k {
+	case ui.KeySpace:
+		return " ", "Space", true
+	case ui.KeyEnter:
+		return "Enter", "Enter", false
+	case ui.KeyEscape:
+		return "Escape", "Escape", false
+	case ui.KeyBackspace:
+		return "Backspace", "Backspace", false
+	case ui.KeyTab:
+		return "Tab", "Tab", false
+	case ui.KeyDelete:
+		return "Delete", "Delete", false
+	case ui.KeyInsert:
+		return "Insert", "Insert", false
+	case ui.KeyHome:
+		return "Home", "Home", false
+	case ui.KeyEnd:
+		return "End", "End", false
+	case ui.KeyPageUp:
+		return "PageUp", "PageUp", false
+	case ui.KeyPageDown:
+		return "PageDown", "PageDown", false
+	case ui.KeyLeft:
+		return "ArrowLeft", "ArrowLeft", false
+	case ui.KeyRight:
+		return "ArrowRight", "ArrowRight", false
+	case ui.KeyUp:
+		return "ArrowUp", "ArrowUp", false
+	case ui.KeyDown:
+		return "ArrowDown", "ArrowDown", false
+	}
+	return "", "", false
 }
 
 // chromeBody draws a Chrome tab's stand-in: the last picture of the tab,
@@ -623,11 +832,9 @@ func (a *App) chromeBody(c *ui.Context, t *Tab, p *Pane) {
 	k := a.k
 	w, cp := p.web, p.web.chrome
 	cp.drawn.Store(time.Now().UnixNano())
+	cp.fps.Store(int32(a.eff.Browser.LivePictures))
 	p.drawn = a.frame
 	focused := t.Focus == p && a.tab() == t
-	if a.focusReq == p && a.tab() == t {
-		a.focusReq = nil
-	}
 	if focused && !cp.gone && !cp.tab.shown() && time.Since(cp.picked) > 2*time.Second {
 		// The pane in use brings its tab to the front of its Chrome
 		// window, so that its picture is current.
@@ -645,9 +852,25 @@ func (a *App) chromeBody(c *ui.Context, t *Tab, p *Pane) {
 	body.Children(func() {
 		ui.Box(c).Grow(1).MinHeight(0).FillWidth().Center().Children(func() {
 			if cp.pic != nil && !cp.gone {
+				// The live view: the mouse and keys on it go to the tab.
 				bw, bh := cp.pic.Size()
-				ui.Image(c, cp.pic).MaxWidthPercent(100).MaxHeightPercent(100).AspectRatio(float32(bw) / float32(max(bh, 1))).Radius(6)
+				img := ui.Image(c.Key("live"), cp.pic).MaxWidthPercent(100).MaxHeightPercent(100).AspectRatio(float32(bw) / float32(max(bh, 1))).
+					Radius(6).Focusable().FocusRing(false).Cursor(ui.CursorDefault).Bind(&cp.live).
+					HandleInput(func(ev ui.InputEvent) bool {
+						if ev.Kind == ui.InputPointerDown && t.Focus != p {
+							t.setFocus(p)
+						}
+						b := cp.live.Bounds(c)
+						return cp.chromeInput(ev, b.W, b.H)
+					})
+				if a.focusReq == p && a.tab() == t {
+					img.Focus()
+					a.focusReq = nil
+				}
 				return
+			}
+			if a.focusReq == p && a.tab() == t {
+				a.focusReq = nil
 			}
 			msg := cp.status
 			if msg == "" {
@@ -656,7 +879,7 @@ func (a *App) chromeBody(c *ui.Context, t *Tab, p *Pane) {
 			ui.Text(c, msg).FontSize(13).TextColor(k.textMuted).MaxWidth(420)
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 4, 0, 4).Children(func() {
-			caption := fmt.Sprintf("Chrome profile %q, tab group %q", cp.profile, cp.group)
+			caption := fmt.Sprintf("Live view of Chrome profile %q, tab group %q", cp.profile, cp.group)
 			if cp.pic != nil && !cp.gone && !cp.tab.shown() {
 				caption = "Picture from " + cp.picAt.Format("15:04:05") + ". Select this pane to bring the tab to the front of its Chrome window."
 			}

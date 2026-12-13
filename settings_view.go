@@ -564,6 +564,12 @@ func (a *App) settingControl(c *ui.Context, k *colors, scope string, f field) {
 		})
 	case "browser.chromeProfile":
 		a.chromeProfileControl(c, k, scope, &target, effv, changed)
+	case "browser.livePictures":
+		ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
+			stepper(c, k, &target, effv, 1, 24, 1, changed)
+			ui.Text(c, "How often the pane of a Chrome tab shows a new picture of it. More pictures use more of the processor.").
+				FontSize(11).TextColor(k.textFaint).MaxWidth(280)
+		})
 	case "shell.startIn":
 		choices(c, &target, effv, []string{"current", "home"}, []string{"The current pane's directory", "Home"}, changed)
 	case "shell.resume":

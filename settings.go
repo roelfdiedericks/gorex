@@ -244,6 +244,9 @@ type Browser struct {
 	// when this computer has none of that name.
 	Omp           string `json:"omp,omitempty" kind:"look" label:"omp's browser" group:"omp" os:"windows,darwin,linux"`
 	ChromeProfile string `json:"chromeProfile,omitempty" kind:"look" label:"Chrome profile" group:"Chrome" os:"windows,darwin,linux"`
+	// LivePictures is how many pictures a second the live view of a
+	// Chrome tab's pane takes, 1 to 24.
+	LivePictures int `json:"livePictures,omitempty" kind:"pc" label:"Live view pictures a second" group:"Chrome" os:"windows,darwin,linux"`
 }
 
 // Editor is the code editor of editor tabs and their file browser.
@@ -290,7 +293,7 @@ var builtin = Settings{
 	},
 	OMP: OMP{TSP: on, Size: 13, LineHeight: 1.5, DockWidth: 800, MessageWidth: 960, Spacing: "normal", Motion: on,
 		FileClick: "popup", FileCtrlClick: "tab", FileLinks: on},
-	Browser: Browser{Omp: "gorex"},
+	Browser: Browser{Omp: "gorex", LivePictures: 5},
 	Editor: Editor{
 		LineHeight: 1.5, WrapGuides: "100", SoftWrap: off, DiffLayout: "split", DiffInline: "words",
 		HiddenFiles: on, MaxFile: 8 << 20, OpenOn: "click", Peek: on, PreviewOnOpen: on, MarkdownPreview: "mygo", Mermaid: on,
