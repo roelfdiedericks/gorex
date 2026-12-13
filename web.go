@@ -23,6 +23,11 @@ import (
 // browserPanes tells whether the window has browser panes.
 var browserPanes = runtime.GOOS == "windows"
 
+// ompChrome tells whether omp uses Chrome on this PC rather than GoRex's
+// browser panes (Settings › Browser), where the window runs on a computer
+// with Chrome, not a phone.
+func (a *App) ompChrome() bool { return localSessions && a.eff.Browser.Omp == "chrome" }
+
 // webWorld is the isolated world of the programs' scripts.
 const webWorld = "gorex-stencil"
 

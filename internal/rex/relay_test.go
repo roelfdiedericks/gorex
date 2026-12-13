@@ -48,10 +48,11 @@ func TestLocalRelay(t *testing.T) {
 	}
 }
 
-// A bridge with relay listens on the host's loopback, tells omp of it in
-// an endpoint file, opens its control stream first and a stream for each
-// connection, which carries the bytes both ways; focus makes its file
-// the newest, and the file goes with the bridge.
+// A bridge opens its relay control stream first and forwards nothing
+// until the window turns the forward on: then it listens on the host's
+// loopback, tells omp of it in an endpoint file, and opens a stream for
+// each connection, which carries the bytes both ways. Focus makes its
+// file the newest; off, and the bridge's end, remove it.
 func TestServeRelay(t *testing.T) {
 	relayHome(t)
 	c1, c2 := net.Pipe()
@@ -66,17 +67,6 @@ func TestServeRelay(t *testing.T) {
 	defer client.Close()
 	done := make(chan struct{})
 	serveRelay(host, done)
-
-	dir, _ := RelayEndpoints()
-	entries, _ := os.ReadDir(dir)
-	if len(entries) != 1 {
-		t.Fatalf("endpoint files: %v", entries)
-	}
-	pid, port, ok := endpointName(entries[0].Name())
-	if !ok || pid != os.Getpid() {
-		t.Fatalf("endpoint file %q", entries[0].Name())
-	}
-	file := filepath.Join(dir, entries[0].Name())
 
 	accept := func() (net.Conn, *bufio.Reader, string) {
 		st, err := client.Accept()
@@ -93,6 +83,31 @@ func TestServeRelay(t *testing.T) {
 	if kind != RelayControl {
 		t.Fatalf("first stream = %q, want the control stream", kind)
 	}
+	dir, _ := RelayEndpoints()
+	deadline := time.Now().Add(5 * time.Second)
+	// endpoints waits for the folder to hold n endpoint files.
+	endpoints := func(n int) []os.DirEntry {
+		for {
+			entries, _ := os.ReadDir(dir)
+			if len(entries) == n {
+				return entries
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("endpoint files: %v, want %d", entries, n)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	endpoints(0)
+
+	ctl.Write([]byte(RelayOn))
+	entries := endpoints(1)
+	pid, port, ok := endpointName(entries[0].Name())
+	if !ok || pid != os.Getpid() {
+		t.Fatalf("endpoint file %q", entries[0].Name())
+	}
+	file := filepath.Join(dir, entries[0].Name())
 
 	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
@@ -117,7 +132,7 @@ func TestServeRelay(t *testing.T) {
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(file, old, old)
 	ctl.Write([]byte(RelayFocus))
-	deadline := time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(5 * time.Second)
 	for {
 		info, err := os.Stat(file)
 		if err == nil && info.ModTime().After(old.Add(time.Minute)) {
@@ -129,14 +144,10 @@ func TestServeRelay(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
+	ctl.Write([]byte(RelayOff))
+	endpoints(0)
+	ctl.Write([]byte(RelayOn))
+	endpoints(1)
 	close(done)
-	for {
-		if _, err := os.Stat(file); os.IsNotExist(err) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the endpoint file outlived the bridge")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	endpoints(0)
 }

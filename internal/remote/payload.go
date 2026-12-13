@@ -132,13 +132,9 @@ func (p Payload) forSystem(system string) (server, error) {
 // downloads one. A server that can't start says so on its error output
 // too, as the shell does when exec fails. On a host whose glibc is older
 // than the server's files need, it starts nothing and copies nothing: it
-// answers with the host's glibc and the one needed. With relay, the
-// bridge forwards omp's browser relay of this computer (Link).
-func (p Payload) bridgeScript(profile, dir string, relay bool) string {
+// answers with the host's glibc and the one needed.
+func (p Payload) bridgeScript(profile, dir string) string {
 	args := shQuote(profile)
-	if relay {
-		args += " relay"
-	}
 	var b strings.Builder
 	b.WriteString(`case "$(uname -s) $(uname -m)" in `)
 	for _, s := range p.servers {

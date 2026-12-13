@@ -34,44 +34,59 @@ import (
 // options of every ssh to it, as -i, -p or -o, from the host's settings.
 // Dir is the folder the server lands in there, ~/.cache/gorex when "".
 // LoginKey names the key of GoRex's own it logs in with where it is its
-// own ssh client (keys.go), the default when "". Relay has the bridge
-// forward omp's browser relay on this computer to the host (Link).
+// own ssh client (keys.go), the default when "".
 type Target struct {
 	Spec, User, Host, Port string
 	Agent                  string
 	Opts                   []string
 	Dir                    string
 	LoginKey               string
-	Relay                  bool
 }
 
 // Key identifies the machine and account, however it was named.
 func (t Target) Key() string { return t.User + "@" + t.Host + ":" + t.Port }
 
-// Link is a running bridge on a remote machine, over ssh. With
-// Target.Relay, the bridge's connections to omp's browser relay come
-// back over it, to the relay on this computer.
+// Link is a running bridge on a remote machine, over ssh. While the
+// window has the relay on (SetRelay), the bridge forwards omp's browser
+// relay of this computer to the host, its connections coming back over
+// the link.
 type Link struct {
 	sess *yamux.Session
 	exe  string
-	// relay tells that the bridge forwards the relay; ctl is its control
-	// stream, once it opened one.
-	relay bool
+	// relay tells that the window wants the forward; ctl is the bridge's
+	// control stream, once it opened one, which mu also guards writes to.
 	mu    sync.Mutex
+	relay bool
 	ctl   net.Conn
 }
 
-// Relay tells whether the bridge forwards omp's browser relay.
-func (l *Link) Relay() bool { return l.relay }
+// Relay tells whether the window has the bridge forward the relay.
+func (l *Link) Relay() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.relay
+}
+
+// SetRelay turns the bridge's forward of the relay on or off.
+func (l *Link) SetRelay(on bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if on == l.relay {
+		return
+	}
+	l.relay = on
+	if l.ctl != nil {
+		l.ctl.Write([]byte(map[bool]string{true: rex.RelayOn, false: rex.RelayOff}[on]))
+	}
+}
 
 // RelayFocused tells the host that the window of the link has the
 // focus: its omp takes this computer's relay, of the window used last.
 func (l *Link) RelayFocused() {
 	l.mu.Lock()
-	ctl := l.ctl
-	l.mu.Unlock()
-	if ctl != nil {
-		ctl.Write([]byte(rex.RelayFocus))
+	defer l.mu.Unlock()
+	if l.ctl != nil && l.relay {
+		l.ctl.Write([]byte(rex.RelayFocus))
 	}
 }
 
@@ -95,6 +110,9 @@ func (l *Link) serveRelay() {
 			case rex.RelayControl:
 				l.mu.Lock()
 				l.ctl = st
+				if l.relay {
+					st.Write([]byte(rex.RelayOn))
+				}
 				l.mu.Unlock()
 			case rex.RelayConn:
 				addr, err := rex.LocalRelay()
@@ -175,7 +193,7 @@ func bridge(t Target, profile string, p Payload, logf func(string), login *askpa
 	if t.Agent != "" {
 		opts = []string{"-o", "ForwardAgent=" + t.Agent}
 	}
-	cmd, err := sshCmd(t, p.bridgeScript(profile, t.Dir, t.Relay), logf, login, opts...)
+	cmd, err := sshCmd(t, p.bridgeScript(profile, t.Dir), logf, login, opts...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -233,10 +251,8 @@ func bridge(t Target, profile string, p Payload, logf func(string), login *askpa
 	}
 	// The session ends when ssh does, as it reads the end of its output.
 	go cmd.Wait()
-	l := &Link{sess: sess, exe: value, relay: t.Relay}
-	if t.Relay {
-		go l.serveRelay()
-	}
+	l := &Link{sess: sess, exe: value}
+	go l.serveRelay()
 	return l, "", nil
 }
 

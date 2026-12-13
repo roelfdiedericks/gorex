@@ -55,10 +55,9 @@ func main() {
 		return
 	}
 	// -bridge, run by another GoRex over ssh, connects it to the session
-	// server of the profile named; "relay" after it forwards omp's
-	// browser relay of the other GoRex's computer here.
+	// server of the profile named.
 	if len(os.Args) > 2 && os.Args[1] == "-bridge" {
-		runBridge(os.Args[2], len(os.Args) > 3 && os.Args[3] == "relay")
+		runBridge(os.Args[2])
 		return
 	}
 	// The state of the sessions lives in the app's data directory, which
@@ -152,7 +151,7 @@ func main() {
 // runBridge carries the connections of a GoRex at the other end of ssh to
 // the server of profile, whose state lives in ~/.config/<profile>. Its
 // standard output carries nothing else.
-func runBridge(profile string, relay bool) {
+func runBridge(profile string) {
 	if profile == "" || profile == "." || profile == ".." || strings.ContainsAny(profile, `/\`) {
 		log.Fatalf("invalid profile name %q", profile)
 	}
@@ -163,7 +162,7 @@ func runBridge(profile string, relay bool) {
 	os.Setenv("GOREX_DIR", filepath.Join(home, ".config", profile))
 	log.SetOutput(os.Stderr)
 	log.SetPrefix("[bridge] ")
-	if err := rex.Bridge(os.Stdin, os.Stdout, relay); err != nil {
+	if err := rex.Bridge(os.Stdin, os.Stdout); err != nil {
 		log.Fatal(err)
 	}
 }

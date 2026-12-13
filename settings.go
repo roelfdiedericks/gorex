@@ -35,6 +35,7 @@ type Settings struct {
 	Appearance Appearance `json:"appearance,omitzero"`
 	Terminal   Terminal   `json:"terminal,omitzero"`
 	OMP        OMP        `json:"omp,omitzero"`
+	Browser    Browser    `json:"browser,omitzero"`
 	Editor     Editor     `json:"editor,omitzero"`
 	Shell      Shell      `json:"shell,omitzero"`
 	General    General    `json:"general,omitzero"`
@@ -233,6 +234,15 @@ type Hosts struct {
 	Agent string `json:"agent,omitempty" kind:"pc" label:"ssh agent" group:"ssh agent" os:"windows"`
 }
 
+// Browser is the browser of the sessions' programs.
+type Browser struct {
+	// Omp is the browser omp opens its pages in, in sessions started
+	// after a change: "gorex", GoRex's browser panes, or "chrome",
+	// Chrome on the computer the window runs on, through omp's relay,
+	// which the window forwards to a host over the ssh link (relay.go).
+	Omp string `json:"omp,omitempty" kind:"look" label:"omp's browser" group:"omp" os:"windows,darwin,linux"`
+}
+
 // Editor is the code editor of editor tabs and their file browser.
 type Editor struct {
 	// Font and Size are the editor's, the terminal's when unset.
@@ -277,6 +287,7 @@ var builtin = Settings{
 	},
 	OMP: OMP{TSP: on, Size: 13, LineHeight: 1.5, DockWidth: 800, MessageWidth: 960, Spacing: "normal", Motion: on,
 		FileClick: "popup", FileCtrlClick: "tab", FileLinks: on},
+	Browser: Browser{Omp: "gorex"},
 	Editor: Editor{
 		LineHeight: 1.5, WrapGuides: "100", SoftWrap: off, DiffLayout: "split", DiffInline: "words",
 		HiddenFiles: on, MaxFile: 8 << 20, OpenOn: "click", Peek: on, PreviewOnOpen: on, MarkdownPreview: "mygo", Mermaid: on,

@@ -58,7 +58,7 @@ const (
 	scopeDefaults = "defaults"
 )
 
-var sections = []string{"Appearance", "Terminal", "OMP", "Editor", "Shell", "General"}
+var sections = []string{"Appearance", "Terminal", "OMP", "Browser", "Editor", "Shell", "General"}
 
 // pageTitle is a page's name in the sidebar and its header.
 func pageTitle(page string) string {
@@ -245,6 +245,8 @@ func pageGlyph(page string) string {
 		return "square-terminal"
 	case "OMP":
 		return "bot"
+	case "Browser":
+		return "globe"
 	case "Editor":
 		return "file-pen"
 	case "Shell":
@@ -543,6 +545,22 @@ func (a *App) settingControl(c *ui.Context, k *colors, scope string, f field) {
 		ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
 			choices(c, &target, effv, []string{"ghostty", "gorex"}, []string{"Ghostty", "GoRex"}, changed)
 			ui.Text(c, "Sent as TERM_PROGRAM. Applies to sessions started after a change.").FontSize(11).TextColor(k.textFaint)
+		})
+	case "browser.omp":
+		ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
+			choices(c, &target, effv, []string{"gorex", "chrome"}, []string{"GoRex panes", "My Chrome"}, func() {
+				changed()
+				a.toast(ui.Toast{Title: "omp's browser changed", Description: "omp uses it in tabs you open from now on. Restart omp in open tabs to use it there.", Type: "info"})
+			})
+			note := "omp opens its pages in GoRex's browser panes, beside its tab."
+			if !browserPanes {
+				note = "omp uses its own browser. GoRex's browser panes are on Windows only for now."
+			}
+			if effv.String() == "chrome" {
+				note = "omp uses Chrome on this PC, with your logins, through omp's Chrome extension (omp browser-relay install). " +
+					"On a host, other users who can log in there can reach it too."
+			}
+			ui.Text(c, note).FontSize(11).TextColor(k.textFaint).MaxWidth(360)
 		})
 	case "shell.startIn":
 		choices(c, &target, effv, []string{"current", "home"}, []string{"The current pane's directory", "Home"}, changed)
