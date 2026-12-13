@@ -236,11 +236,14 @@ type Hosts struct {
 
 // Browser is the browser of the sessions' programs.
 type Browser struct {
-	// Omp is the browser omp opens its pages in, in sessions started
-	// after a change: "gorex", GoRex's browser panes, or "chrome",
-	// Chrome on the computer the window runs on, through omp's relay,
-	// which the window forwards to a host over the ssh link (relay.go).
-	Omp string `json:"omp,omitempty" kind:"look" label:"omp's browser" group:"omp" os:"windows,darwin,linux"`
+	// Omp is the browser omp opens its pages in: "gorex", GoRex's
+	// browser panes, or "chrome", tabs of the Chrome profile named
+	// ChromeProfile on the computer the window runs on, through GoRex's
+	// extension (web_chrome.go). A host's ChromeProfile is stored with
+	// the host, by the profile's name; GoRex never uses another profile
+	// when this computer has none of that name.
+	Omp           string `json:"omp,omitempty" kind:"look" label:"omp's browser" group:"omp" os:"windows,darwin,linux"`
+	ChromeProfile string `json:"chromeProfile,omitempty" kind:"look" label:"Chrome profile" group:"Chrome" os:"windows,darwin,linux"`
 }
 
 // Editor is the code editor of editor tabs and their file browser.

@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"gorex/internal/askpass"
+	"gorex/internal/chromehub"
 	"gorex/internal/openssh"
 	"gorex/internal/remote"
 	"gorex/internal/rex"
@@ -352,6 +353,17 @@ type App struct {
 	uiTheme      ui.Theme
 	// tsp is how surfaces are drawn, by the OMP settings (tspLook).
 	tsp tspStyle
+	// chromeLinks are the window's connections to the hubs of Chrome
+	// profiles, by profile folder, under chromeMu (web_chrome.go);
+	// chromeAsked the troubles the window asked about once, chromeSetup
+	// what Settings › Browser last found of the chosen profile, and when.
+	chromeMu      sync.Mutex
+	chromeLinks   map[string]*chromeLink
+	chromeAsked   map[string]bool
+	chromeSetup   chromehub.Setup
+	chromeNames   []string
+	chromeAt      time.Time
+	chromeLooking bool
 
 	// focusReq asks the view to give the keyboard focus to a pane's
 	// terminal.
@@ -674,11 +686,6 @@ func (a *App) startPane(dir string, cols, rows int, resume *rex.ResumeCommand) *
 		o.Serial = serialOptions(r)
 	default:
 		o.Resume = resume
-		if a.ompChrome() {
-			// omp drives Chrome on this PC, here or through the relay
-			// the link forwards, rather than GoRex's browser panes.
-			o.Env = append(o.Env, "PI_BROWSER_RELAY=1")
-		}
 	}
 	if err != nil {
 		client = nil
@@ -1614,7 +1621,7 @@ func (a *App) snapshot() savedLayout {
 			if p.Kind == paneWeb {
 				p.web.mu.Lock()
 				defer p.web.mu.Unlock()
-				if p.web.owner != "" || p.web.url == "" {
+				if p.web.owner != "" || p.web.url == "" || p.web.chrome != nil {
 					return nil
 				}
 				return &savedNode{Web: p.web.url}

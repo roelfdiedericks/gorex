@@ -550,18 +550,20 @@ func (a *App) settingControl(c *ui.Context, k *colors, scope string, f field) {
 		ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
 			choices(c, &target, effv, []string{"gorex", "chrome"}, []string{"GoRex panes", "My Chrome"}, func() {
 				changed()
-				a.toast(ui.Toast{Title: "omp's browser changed", Description: "omp uses it in tabs you open from now on. Restart omp in open tabs to use it there.", Type: "info"})
+				a.toast(ui.Toast{Title: "omp's browser changed", Description: "The pages omp opens from now on open there, in tabs that are already open too.", Type: "info"})
 			})
 			note := "omp opens its pages in GoRex's browser panes, beside its tab."
 			if !browserPanes {
 				note = "omp uses its own browser. GoRex's browser panes are on Windows only for now."
 			}
 			if effv.String() == "chrome" {
-				note = "omp uses Chrome on this PC, with your logins, through omp's Chrome extension (omp browser-relay install). " +
-					"On a host, other users who can log in there can reach it too."
+				note = "omp opens its pages as tabs of the Chrome profile below, with its logins, through GoRex's extension. " +
+					"GoRex shows each tab as a pane."
 			}
-			ui.Text(c, note).FontSize(11).TextColor(k.textFaint).MaxWidth(360)
+			ui.Text(c, note).FontSize(11).TextColor(k.textFaint).MaxWidth(280)
 		})
+	case "browser.chromeProfile":
+		a.chromeProfileControl(c, k, scope, &target, effv, changed)
 	case "shell.startIn":
 		choices(c, &target, effv, []string{"current", "home"}, []string{"The current pane's directory", "Home"}, changed)
 	case "shell.resume":

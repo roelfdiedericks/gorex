@@ -24,11 +24,18 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"gorex/internal/askpass"
+	"gorex/internal/chromehub"
 	"gorex/internal/cli"
 	"gorex/internal/rex"
 )
 
 func main() {
+	// Chrome starts GoRex as the native messaging host of GoRex's
+	// extension, with the extension's address first: the hub of that
+	// Chrome profile (internal/chromehub), and nothing else.
+	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "chrome-extension://") {
+		os.Exit(chromehub.Main(os.Args[1]))
+	}
 	// ssh runs GoRex as its askpass, to ask the window what it would ask
 	// in a terminal (internal/askpass): before anything else.
 	if askpass.Active() {

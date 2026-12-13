@@ -493,9 +493,10 @@ func (a *App) attachBinding(win *mygo.Window, b binding, gen int64, client *rex.
 	}
 	a.changed()
 	go a.poll(win, client)
-	if browserPanes {
+	if browserPanes || localSessions {
 		// The window takes the browser ops of the sessions' programs,
-		// as Tern's does; an older server does not know them.
+		// as Tern's does, for its browser panes or tabs of Chrome; an
+		// older server does not know them.
 		go client.BrowserWindow()
 	}
 	if !b.host() || b.plain {

@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "GoRex",
+  "version": "1.0.0",
+  "description": "Lets programs in GoRex sessions, such as omp, open and drive tabs in this Chrome profile.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr3OdT4UFkSQNoStBaIFHuaSO3BgzOibSIJwuqmgJTqy/b2ys8lfKxH5Yj2ng761fmoSEvTiqVUmJ6atna4gqmcpr7wXGYOIe/Wx4z/jGEe0fHJWjLlDujDWm7ejSKXrZd9kOvHaDB8r9eMdangvi7/a/l476naSTIiQ3Cs/fnMg8d5576eIjU321Eil0TYbjEHNefYk19qSMdG8mJByJhbunARmL12EIvHmZ3m613lyRUqS5f9FMlvf8F6ACN7K5MTWf02oFZJsiGYC4Q9nQAnU4ZmZB3OSI5OjV3vRVkhfCjSINLDfV7mPFb04mOQursTu8zB+VBTuSmxRmbHzdFQIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["debugger", "tabs", "tabGroups", "nativeMessaging"],
+  "background": { "service_worker": "background.js" }
+}

@@ -23,10 +23,26 @@ import (
 // browserPanes tells whether the window has browser panes.
 var browserPanes = runtime.GOOS == "windows"
 
-// ompChrome tells whether omp uses Chrome on this PC rather than GoRex's
-// browser panes (Settings › Browser), where the window runs on a computer
-// with Chrome, not a phone.
+// ompChrome tells whether omp's pages open in Chrome on this PC, through
+// GoRex's extension (web_chrome.go), rather than in GoRex's browser panes
+// (Settings › Browser): where the window runs on a computer with Chrome,
+// not a phone.
 func (a *App) ompChrome() bool { return localSessions && a.eff.Browser.Omp == "chrome" }
+
+// webPage is the page of a browser pane, which the ops drive: a WebView2
+// page of GoRex's own, or a tab of the user's Chrome (chromeTab).
+type webPage interface {
+	DevTools(method string, params any) (json.RawMessage, error)
+	OnDevToolsEvent(name string, fn func(params json.RawMessage)) (off func())
+	LoadURL(rawURL string) error
+	Reload()
+	Stop()
+	GoBack()
+	GoForward()
+	CanGoBack() bool
+	CanGoForward() bool
+	SetUserAgent(ua string)
+}
 
 // webWorld is the isolated world of the programs' scripts.
 const webWorld = "gorex-stencil"
@@ -49,10 +65,12 @@ const webShim = `(() => {
 // maxWebEvents is how many events a page keeps for its program to read.
 const maxWebEvents = 2000
 
-// webPane is a browser pane's page and what its program set of it.
+// webPane is a browser pane's page and what its program set of it. A
+// pane of a Chrome tab has no view, but chrome, its stand-in.
 type webPane struct {
-	view *mygo.WebView
-	page *mygo.Page
+	view   *mygo.WebView
+	page   webPage
+	chrome *chromePane
 	// address is the address field, and typing that the user edits it:
 	// the page's URL does not replace it then. focusAddress asks the
 	// field to take the focus.
@@ -164,7 +182,7 @@ func (a *App) newWebPane(rawURL string) *Pane {
 
 // watchWeb follows the page's navigations, title and downloads.
 func (a *App) watchWeb(p *Pane) {
-	w, page := p.web, p.web.page
+	w, page := p.web, p.web.view.Page()
 	redraw := func() { a.update(func() {}) }
 	w.offs = append(w.offs,
 		page.OnDidNavigate(func(u string) {
@@ -571,6 +589,10 @@ func (a *App) dropWeb(p *Pane) {
 		off()
 	}
 	w.offs = nil
+	if w.chrome != nil {
+		w.chrome.close()
+		return
+	}
 	if !w.view.IsDestroyed() {
 		w.view.Destroy()
 	}
@@ -725,8 +747,17 @@ func (a *App) webHeader(c *ui.Context, k *colors, t *Tab, p *Pane, focused, hove
 			if u := webAddress(w.address); u != "" {
 				w.address = u
 				go page.LoadURL(u)
-				w.view.Focus()
+				if w.view != nil {
+					w.view.Focus()
+				}
 			}
+		}
+		if w.chrome != nil {
+			ui.Row(c).Gap(4).Padding(2, 7, 2, 6).Radius(9).Background(k.pressed).AlignItems(ui.Center).
+				Tooltip("This page is a tab of Chrome's profile " + w.chrome.profile + ", in the tab group " + w.chrome.group).Children(func() {
+				ui.Icon(c, icon("globe")).Size(13, 13).TextColor(k.text)
+				ui.Text(c, "In Chrome").FontSize(11.5).FontWeight(600).TextColor(k.text).SingleLine()
+			})
 		}
 		if driven {
 			name, tip := "Driven", "A program is driving this page"
@@ -766,6 +797,10 @@ func (a *App) webHeader(c *ui.Context, k *colors, t *Tab, p *Pane, focused, hove
 // webBody draws a browser pane's page.
 func (a *App) webBody(c *ui.Context, t *Tab, p *Pane) {
 	w := p.web
+	if w.chrome != nil {
+		a.chromeBody(c, t, p)
+		return
+	}
 	v := ui.WebView(c.Key("web"), w.view).Grow(1).FillWidth().MinHeight(0)
 	if a.focusReq == p && a.tab() == t && !w.typing {
 		w.view.Focus()

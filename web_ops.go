@@ -104,8 +104,10 @@ func (a *App) webShown(p *Pane) bool { return p.drawn == a.frame && a.tab() == p
 
 // webOpen opens a page for a program, docked beside the pane of the
 // session it runs in: right of it, or below it for how "below". The
-// page takes the focus, as a docked block does in Tern. A window that
-// does not show the session lets another answer.
+// page takes the focus, as a docked block does in Tern. It is a tab of
+// the user's Chrome when omp's browser is My Chrome (chromeOpen). A
+// window that does not show the session, or has no browser of its own
+// to open it in, lets another answer.
 func (a *App) webOpen(client *rex.Client, call rex.BrowserCall) {
 	reply := func(answer json.RawMessage) {
 		go client.BrowserAnswer(rex.BrowserAnswer{Req: call.Req, Answer: answer})
@@ -118,7 +120,7 @@ func (a *App) webOpen(client *rex.Client, call rex.BrowserCall) {
 			}
 		}
 	}
-	if owner == nil {
+	if owner == nil || !browserPanes && !a.ompChrome() {
 		go client.BrowserAnswer(rex.BrowserAnswer{Req: call.Req, Skip: true})
 		return
 	}
@@ -129,6 +131,10 @@ func (a *App) webOpen(client *rex.Client, call rex.BrowserCall) {
 	json.Unmarshal(call.Op, &o)
 	if o.URL == "" {
 		o.URL = "about:blank"
+	}
+	if a.ompChrome() {
+		a.chromeOpen(client, call, owner, o.URL, o.How == "below")
+		return
 	}
 	p := a.newWebPane("")
 	if p == nil {
@@ -308,6 +314,9 @@ func (w *webPane) op(name string, raw json.RawMessage, shown bool) (any, error) 
 		w.mu.Lock()
 		w.downloadDir = o.Dir
 		w.mu.Unlock()
+		if w.chrome != nil {
+			return nil, w.chromeDownloads(o.Dir)
+		}
 		return nil, nil
 	case "allow":
 		var o struct {
@@ -326,6 +335,9 @@ func (w *webPane) op(name string, raw json.RawMessage, shown bool) (any, error) 
 			Value bool `json:"value"`
 		}
 		json.Unmarshal(raw, &o)
+		if w.chrome != nil && o.Value {
+			return nil, webFailed("Chrome doesn't let GoRex skip certificate warnings. Open such pages in a GoRex browser pane.")
+		}
 		w.mu.Lock()
 		w.insecure = o.Value
 		w.mu.Unlock()
@@ -604,6 +616,9 @@ func (w *webPane) release() error {
 	w.devtools("Page.setInterceptFileChooserDialog", map[string]any{"enabled": false}, nil)
 	w.devtools("Emulation.setEmulatedMedia", map[string]any{"media": "", "features": []map[string]string{}}, nil)
 	w.page.SetUserAgent("")
+	if w.chrome != nil {
+		w.chromeDownloads("")
+	}
 	return nil
 }
 

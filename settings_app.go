@@ -44,10 +44,6 @@ func (a *App) applySettings() {
 	}
 	applyAppearance(&a.eff)
 	openssh.SetAgent(a.eff.Hosts.Agent)
-	if a.link != nil {
-		// omp on the host reaches this PC's Chrome while it is chosen.
-		a.link.SetRelay(a.ompChrome())
-	}
 	if on := is(a.eff.General.Backup); ownKeys && (a.backup == nil || *a.backup != on) {
 		// Android's backups: on GoRex's Android alone.
 		if err := mygo.SetBackup(on); err != nil {
