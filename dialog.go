@@ -1,10 +1,6 @@
 package main
 
-import (
-	"log"
-
-	"github.com/egoist/mygo/ui"
-)
+import "github.com/egoist/mygo/ui"
 
 // A window narrower than narrowWidth, as a phone's, shows a dialog as a
 // sheet across its bottom, and a form's labels above their fields; a
@@ -36,15 +32,6 @@ func fitWidth(c *ui.Context, w float32) float32 {
 // padding and gap: the panel, or the column that scrolls in it.
 func dialog(c *ui.Context, k *colors, open *bool, w, h float32, content func(box ui.Element)) {
 	ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
-		// Temporary, for the Settings sheet closing by itself on macOS:
-		// says what closed a dialog. Remove once the cause is known.
-		if panel.Dismissed() {
-			how := "Escape"
-			if backdrop.Clicked() {
-				how = "a click beside it, or Enter or Space on the backdrop"
-			}
-			log.Printf("dialog %.0fx%.0f: closed by %s", w, h, how)
-		}
 		backdrop.Background(k.backdrop)
 		panel.Background(k.panel).Border(1, k.panelBorder).Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).Clip()
 		if !narrow(c) {
