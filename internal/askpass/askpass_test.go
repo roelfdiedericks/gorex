@@ -291,7 +291,16 @@ func TestRealSSH(t *testing.T) {
 // runs of GoRex left behind, as Android ends apps without Close, and keeps
 // those of windows still running.
 func TestListenRemovesStale(t *testing.T) {
-	dir := t.TempDir()
+	// A short directory: under a long temporary directory, as a Mac's, the
+	// socket's path is too long and Listen uses the temporary directory.
+	if _, err := os.Stat("/tmp"); err != nil {
+		t.Skip("no /tmp here:", err)
+	}
+	dir, err := os.MkdirTemp("/tmp", "ap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	stale := filepath.Join(dir, "askpass-1.sock")
 	ln, err := net.Listen("unix", stale)
 	if err != nil {

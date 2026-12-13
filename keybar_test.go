@@ -38,7 +38,9 @@ func (c *recConn) take() string {
 // and let go after it; with neither held, typed text is the terminal's.
 func TestKeyBarModifiers(t *testing.T) {
 	conn := &recConn{}
-	term, err := terminal.New(terminal.Options{Conn: conn})
+	// The bar's Alt is Meta, as it is on a phone; a Mac's terminal makes
+	// Option of Alt unless Option as Alt is on.
+	term, err := terminal.New(terminal.Options{Conn: conn, OptionAsAlt: true})
 	if err != nil {
 		t.Skip("no terminal:", err)
 	}
