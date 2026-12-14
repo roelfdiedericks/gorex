@@ -553,9 +553,6 @@ func (a *App) settingControl(c *ui.Context, k *colors, scope string, f field) {
 				a.toast(ui.Toast{Title: "omp's browser changed", Description: "The pages omp opens from now on open there, in tabs that are already open too.", Type: "info"})
 			})
 			note := "omp opens its pages in GoRex's browser panes, beside its tab."
-			if !browserPanes {
-				note = "omp uses its own browser. GoRex's browser panes are on Windows only for now."
-			}
 			if effv.String() == "chrome" {
 				note = "omp opens its pages as tabs of the Chrome profile below, with its logins, through GoRex's extension. " +
 					"GoRex shows each tab as a pane."

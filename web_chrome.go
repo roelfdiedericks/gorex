@@ -887,7 +887,7 @@ func (a *App) chromeBody(c *ui.Context, t *Tab, p *Pane) {
 			if !cp.gone && textButton(c, k, "Show in Chrome").Tooltip("Bring the tab's Chrome window to the front").Clicked() {
 				go cp.tab.call("show", nil, 10*time.Second)
 			}
-			if browserPanes && textButton(c, k, "Open in a GoRex pane").Tooltip("Open this address in a GoRex browser pane, without your Chrome logins").Clicked() {
+			if textButton(c, k, "Open in a GoRex pane").Tooltip("Open this address in a GoRex browser pane, without your Chrome logins").Clicked() {
 				w.mu.Lock()
 				u := w.url
 				w.mu.Unlock()

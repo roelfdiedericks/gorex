@@ -73,19 +73,6 @@ func TestWebEvents(t *testing.T) {
 	}
 }
 
-// A layout saved by a window with browser panes opens without them in
-// one that has none, the other side of each split taking the place.
-func TestWithoutWebs(t *testing.T) {
-	tree := &savedNode{A: &savedNode{SID: "a"}, B: &savedNode{A: &savedNode{Web: "https://x"}, B: &savedNode{SID: "b"}}}
-	got := withoutWebs(tree)
-	if got.A.SID != "a" || got.B.SID != "b" || got.B.A != nil {
-		t.Errorf("withoutWebs kept %+v", got)
-	}
-	if withoutWebs(&savedNode{Web: "https://x"}) != nil {
-		t.Error("a tab of a browser pane alone was kept")
-	}
-}
-
 func TestVirtualKey(t *testing.T) {
 	for _, c := range []struct {
 		key, code string

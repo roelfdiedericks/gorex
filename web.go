@@ -5,7 +5,6 @@ import (
 	"log"
 	"net/url"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -20,10 +19,6 @@ import (
 // window (rex.BrowserCall, web_ops.go), which does them over the page's
 // DevTools protocol where the engine has it (WebView2), and otherwise
 // with MyGo's page API and JavaScript in the page (web_scripted.go).
-
-// browserPanes tells whether the window has browser panes: on Windows,
-// with DevTools, and on Android, scripted (web_scripted.go).
-var browserPanes = runtime.GOOS == "windows" || runtime.GOOS == "android"
 
 // ompChrome tells whether omp's pages open in Chrome on this PC, through
 // GoRex's extension (web_chrome.go), rather than in GoRex's browser panes
@@ -655,7 +650,7 @@ func webAddress(text string) string {
 // openWebBeside opens rawURL in a browser pane right of pane p, or on a
 // phone's narrow window as webSplit places it.
 func (a *App) openWebBeside(p *Pane, rawURL string) *Pane {
-	if p == nil || p.Tab == nil || !browserPanes {
+	if p == nil || p.Tab == nil {
 		return nil
 	}
 	np := a.newWebPane(rawURL)
@@ -700,26 +695,6 @@ func shownAddress(u string) string {
 		return ""
 	}
 	return u
-}
-
-// withoutWebs is a saved tree without its browser panes, for a window
-// that has none; nil when nothing is left.
-func withoutWebs(s *savedNode) *savedNode {
-	if s == nil || s.Web != "" {
-		return nil
-	}
-	if s.A == nil || s.B == nil {
-		return s
-	}
-	a, b := withoutWebs(s.A), withoutWebs(s.B)
-	if a == nil || b == nil {
-		if a == nil {
-			return b
-		}
-		return a
-	}
-	s.A, s.B = a, b
-	return s
 }
 
 // registerWeb asks the server for the block of a page the user opened,

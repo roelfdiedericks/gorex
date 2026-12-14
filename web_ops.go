@@ -106,8 +106,7 @@ func (a *App) webShown(p *Pane) bool { return p.drawn == a.frame && a.tab() == p
 // session it runs in: right of it, or below it for how "below". The
 // page takes the focus, as a docked block does in Tern. It is a tab of
 // the user's Chrome when omp's browser is My Chrome (chromeOpen). A
-// window that does not show the session, or has no browser of its own
-// to open it in, lets another answer.
+// window that does not show the session lets another answer.
 func (a *App) webOpen(client *rex.Client, call rex.BrowserCall) {
 	reply := func(answer json.RawMessage) {
 		go client.BrowserAnswer(rex.BrowserAnswer{Req: call.Req, Answer: answer})
@@ -120,7 +119,7 @@ func (a *App) webOpen(client *rex.Client, call rex.BrowserCall) {
 			}
 		}
 	}
-	if owner == nil || !browserPanes && !a.ompChrome() {
+	if owner == nil {
 		go client.BrowserAnswer(rex.BrowserAnswer{Req: call.Req, Skip: true})
 		return
 	}

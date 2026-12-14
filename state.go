@@ -1712,7 +1712,7 @@ func (a *App) restore() bool {
 		if s.A == nil || s.B == nil {
 			var p *Pane
 			switch {
-			case s.Web != "" && browserPanes:
+			case s.Web != "":
 				if p = a.newWebPane(s.Web); p != nil {
 					a.registerWeb(p)
 					break
@@ -1757,9 +1757,6 @@ func (a *App) restore() bool {
 		return n
 	}
 	for _, st := range l.Tabs {
-		if !browserPanes {
-			st.Root = withoutWebs(st.Root)
-		}
 		if st.Root == nil {
 			continue
 		}
