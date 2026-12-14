@@ -4,6 +4,27 @@ Each release's version is its heading in this file. The `version` in
 `mygo.json` must match the top heading. Otherwise `make website` refuses
 to build. It also refuses to build a version that is already published.
 
+## 0.1.30
+
+- Browser panes on Android, macOS and Linux: omp opens its pages in a
+  browser pane beside its tab and drives them there, as it already did
+  on Windows. This is now the default for omp's browser on every
+  platform; My Chrome in Settings › Browser still opens them in your
+  own Chrome on Windows, macOS and Linux.
+- On these platforms some things work differently than on Windows. A
+  confirm or prompt box on the page is answered at once rather than
+  waiting for omp. omp reaches only the page's top frame. Answering a
+  file chooser, dark or light emulation and screenshots of the whole
+  page aren't available. On Android, cookies and PDFs aren't either.
+- On a phone, a browser pane fills the tab below the session. Unzoom
+  in its header shows the session above it again.
+- On Android, tapping a link in the Markdown preview opens it. Before,
+  nothing happened.
+- On Android, pictures now show in View.
+- On a narrow window, such as a phone's, an editor tab's file browser
+  opens as a drawer over the file. Show Files in the file's header opens
+  it, and choosing a file closes it.
+
 ## 0.1.29
 
 - omp can open its pages in your own Chrome, with your logins, on
