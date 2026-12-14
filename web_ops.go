@@ -174,6 +174,11 @@ func (w *webPane) op(name string, raw json.RawMessage, shown bool) (any, error) 
 	case <-time.After(webStartTimeout):
 		return nil, &webErr{"unresponsive", "the browser pane's page did not start"}
 	}
+	if w.scripted != nil {
+		if v, err, ok := w.scriptedOp(name, raw, shown); ok {
+			return v, err
+		}
+	}
 	switch name {
 	case "events":
 		return w.opEvents(raw), nil
@@ -219,22 +224,12 @@ func (w *webPane) op(name string, raw json.RawMessage, shown bool) (any, error) 
 	case "scripts":
 		return nil, w.opScripts(raw)
 	case "dialogs":
-		var o struct {
-			Policy string `json:"policy"`
-			Report *bool  `json:"report"`
-		}
-		json.Unmarshal(raw, &o)
-		switch {
-		case o.Policy != "":
-		case o.Report != nil && !*o.Report:
-		default:
-			o.Policy = "default"
-		}
-		if o.Policy != "" && o.Policy != "default" && o.Policy != "accept" && o.Policy != "dismiss" {
-			return nil, &webErr{"invalid", "dialogs takes the policy default, accept or dismiss"}
+		policy, err := dialogPolicy(raw)
+		if err != nil {
+			return nil, err
 		}
 		w.mu.Lock()
-		w.policy = o.Policy
+		w.policy = policy
 		w.mu.Unlock()
 		return nil, nil
 	case "dialog":
@@ -372,6 +367,26 @@ func (w *webPane) op(name string, raw json.RawMessage, shown bool) (any, error) 
 		return nil, w.release()
 	}
 	return nil, &webErr{"unsupported", "GoRex does not answer browser op " + name}
+}
+
+// dialogPolicy is the policy of a dialogs op: "" leaves dialogs to the
+// user.
+func dialogPolicy(raw json.RawMessage) (string, error) {
+	var o struct {
+		Policy string `json:"policy"`
+		Report *bool  `json:"report"`
+	}
+	json.Unmarshal(raw, &o)
+	switch {
+	case o.Policy != "":
+	case o.Report != nil && !*o.Report:
+	default:
+		o.Policy = "default"
+	}
+	if o.Policy != "" && o.Policy != "default" && o.Policy != "accept" && o.Policy != "dismiss" {
+		return "", &webErr{"invalid", "dialogs takes the policy default, accept or dismiss"}
+	}
+	return o.Policy, nil
 }
 
 // opEvents answers events: those after "after", the last one's number,

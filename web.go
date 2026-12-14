@@ -18,7 +18,8 @@ import (
 // which the user browses and the sessions' programs drive, as omp drives
 // Tern's browser blocks. The server passes the programs' ops to the
 // window (rex.BrowserCall, web_ops.go), which does them over the page's
-// DevTools protocol. Windows only for now: WebView2's page speaks it.
+// DevTools protocol where the engine has it (WebView2), and otherwise
+// with MyGo's page API and JavaScript in the page (web_scripted.go).
 
 // browserPanes tells whether the window has browser panes.
 var browserPanes = runtime.GOOS == "windows"
@@ -71,6 +72,8 @@ type webPane struct {
 	view   *mygo.WebView
 	page   webPage
 	chrome *chromePane
+	// scripted is set for a page without DevTools (web_scripted.go).
+	scripted *scriptedPage
 	// address is the address field, and typing that the user edits it:
 	// the page's URL does not replace it then. focusAddress asks the
 	// field to take the focus.
@@ -161,7 +164,11 @@ func (a *App) newWebPane(rawURL string) *Pane {
 	if a.win == nil {
 		return nil
 	}
-	view, err := a.win.NewWebView(mygo.WebViewOptions{BackgroundColor: hexOf(a.k.bgBottom)})
+	opts := mygo.WebViewOptions{BackgroundColor: hexOf(a.k.bgBottom)}
+	if scriptedPages {
+		opts.Page.PreloadScript = scriptedPreload
+	}
+	view, err := a.win.NewWebView(opts)
 	if err != nil {
 		log.Printf("browser: %v", err)
 		a.toast(ui.Toast{Title: "Can't open a browser pane", Description: err.Error(), Type: "error"})
@@ -170,9 +177,23 @@ func (a *App) newWebPane(rawURL string) *Pane {
 	w := &webPane{view: view, page: view.Page(), ready: make(chan struct{}), address: shownAddress(rawURL), url: rawURL,
 		contexts: map[int]webContext{}, frames: map[string]string{}, frameURL: map[string]string{}}
 	p := &Pane{ID: a.id(), Kind: paneWeb, web: w}
+	if scriptedPages {
+		w.scripted = newScriptedPage(view)
+		w.scripted.moved = func(u string) {
+			a.update(func() {
+				if !w.typing {
+					w.address = shownAddress(u)
+				}
+			})
+		}
+		close(w.ready)
+		go w.scriptedWatch()
+	}
 	a.watchWeb(p)
 	go func() {
-		a.setUpWeb(w)
+		if w.scripted == nil {
+			a.setUpWeb(w)
+		}
 		if rawURL != "" {
 			w.page.LoadURL(rawURL)
 		}
@@ -192,6 +213,9 @@ func (a *App) watchWeb(p *Pane) {
 			clear(w.frames)
 			w.push("committed", map[string]any{"url": u})
 			w.mu.Unlock()
+			if w.scripted != nil {
+				go w.scriptedStart()
+			}
 			a.update(func() {
 				if !w.typing {
 					w.address = shownAddress(u)
@@ -242,6 +266,18 @@ func (a *App) watchWeb(p *Pane) {
 			w.push("download", fields)
 		}),
 	)
+	if w.scripted != nil {
+		// Without DevTools no request can be stopped, but a navigation
+		// can.
+		w.offs = append(w.offs, page.OnWillNavigate(func(e *mygo.NavigateEvent) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if !allowedURL(w.allow, e.URL) {
+				w.push("blocked", map[string]any{"url": e.URL})
+				e.PreventDefault()
+			}
+		}))
+	}
 	// A new window's page opens in the pane, and a bad certificate loads
 	// when the program said it may.
 	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
