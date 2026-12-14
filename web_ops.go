@@ -145,7 +145,7 @@ func (a *App) webOpen(client *rex.Client, call rex.BrowserCall) {
 	w.mu.Lock()
 	w.block, w.owner, w.driven, w.policy = call.Block, call.SID, true, "default"
 	w.mu.Unlock()
-	a.splitWith(owner, p, o.How == "below")
+	a.webSplit(owner, p, o.How == "below")
 	go func() {
 		select {
 		case <-w.ready:

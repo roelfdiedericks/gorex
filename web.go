@@ -21,8 +21,9 @@ import (
 // DevTools protocol where the engine has it (WebView2), and otherwise
 // with MyGo's page API and JavaScript in the page (web_scripted.go).
 
-// browserPanes tells whether the window has browser panes.
-var browserPanes = runtime.GOOS == "windows"
+// browserPanes tells whether the window has browser panes: on Windows,
+// with DevTools, and on Android, scripted (web_scripted.go).
+var browserPanes = runtime.GOOS == "windows" || runtime.GOOS == "android"
 
 // ompChrome tells whether omp's pages open in Chrome on this PC, through
 // GoRex's extension (web_chrome.go), rather than in GoRex's browser panes
@@ -651,7 +652,8 @@ func webAddress(text string) string {
 	return "https://" + text
 }
 
-// openWebBeside opens rawURL in a browser pane right of pane p.
+// openWebBeside opens rawURL in a browser pane right of pane p, or on a
+// phone's narrow window as webSplit places it.
 func (a *App) openWebBeside(p *Pane, rawURL string) *Pane {
 	if p == nil || p.Tab == nil || !browserPanes {
 		return nil
@@ -660,9 +662,22 @@ func (a *App) openWebBeside(p *Pane, rawURL string) *Pane {
 	if np == nil {
 		return nil
 	}
-	a.splitWith(p, np, false)
+	a.webSplit(p, np, false)
 	a.registerWeb(np)
 	return np
+}
+
+// webSplit puts browser pane p beside old, right of it or below it. A
+// window as narrow as a phone's has no room for both side by side: the
+// page goes below and fills the tab, zoomed, and Unzoom in its header
+// shows the two again.
+func (a *App) webSplit(old, p *Pane, below bool) {
+	w, _ := a.win.ContentSize()
+	phone := w > 0 && w < narrowWidth
+	a.splitWith(old, p, below || phone)
+	if phone {
+		p.Tab.Zoom = p
+	}
 }
 
 // openBrowserPane opens an empty browser pane beside the focused pane,
