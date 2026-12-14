@@ -67,6 +67,8 @@ github.com/roelfdiedericks/mygo v0.0.0-20261212111011-4d6818ce42cb h1:rQlbvITz73
 github.com/roelfdiedericks/mygo v0.0.0-20261212111011-4d6818ce42cb/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
 github.com/roelfdiedericks/mygo v0.0.0-20261214155750-d9d99b492aaa h1:fq6/ra5JiGZFzmShesvfYAEZva+DVVQ4eqpN5Umg8dk=
 github.com/roelfdiedericks/mygo v0.0.0-20261214155750-d9d99b492aaa/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
+github.com/roelfdiedericks/mygo v0.0.0-20261214210541-2fc33285078b h1:6KU9BMYD8pGleAegrin7ltrAXjQZxzJTHgYZ3ALBkJ4=
+github.com/roelfdiedericks/mygo v0.0.0-20261214210541-2fc33285078b/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
 github.com/stencil-hq/tern-sdk/go/tern v0.1.0 h1:FTxvBukWnVL6s45om7UnIeVSGhj3ELdzdLVbDomCNEc=
 github.com/stencil-hq/tern-sdk/go/tern v0.1.0/go.mod h1:A/gAtHLX+wy4UO7jMTOvmo6HrviXmCoYav0P9q+tFro=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=

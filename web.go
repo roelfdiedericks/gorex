@@ -163,6 +163,9 @@ func (a *App) newWebPane(rawURL string) *Pane {
 	opts := mygo.WebViewOptions{BackgroundColor: hexOf(a.k.bgBottom)}
 	if scriptedPages {
 		opts.Page.PreloadScript = scriptedPreload
+		// omp's scripts post to WebKit's handler of this name, which only
+		// the engine can add where window.webkit is its own (web_scripted.go).
+		opts.Page.MessageHandlers = []string{"stencil"}
 	}
 	view, err := a.win.NewWebView(opts)
 	if err != nil {
@@ -271,6 +274,13 @@ func (a *App) watchWeb(p *Pane) {
 			if !allowedURL(w.allow, e.URL) {
 				w.push("blocked", map[string]any{"url": e.URL})
 				e.PreventDefault()
+			}
+		}))
+		// What omp's scripts post to the engine's stencil handler
+		// (macOS, Linux); elsewhere the page's queue has it.
+		w.offs = append(w.offs, page.OnScriptMessage(func(m *mygo.ScriptMessage) {
+			if m.Handler == "stencil" {
+				w.event("message", map[string]any{"world": "page", "body": m.Body})
 			}
 		}))
 	}

@@ -32,21 +32,16 @@
 	Object.defineProperty(window, "__gorexPage", { value: plain, configurable: false, enumerable: false, writable: false });
 
 	// WebKit's message handlers, which omp's scripts post to as in Tern.
-	// Where the engine has its own (WKWebView, WebKitGTK), window.webkit is
-	// read-only, and GoRex's handlers go on its handler object, beside the
-	// engine's; elsewhere GoRex makes window.webkit.
-	const handler = (h) => Object.freeze({ postMessage(body) { push({ h, b: typeof body === "string" ? body : JSON.stringify(body) }); } });
-	const old = window.webkit && window.webkit.messageHandlers;
-	try {
-		if (old && !old.stencil) {
-			for (const h of ["stencil", "stencilFrame"]) {
-				Object.defineProperty(old, h, { value: handler(h), configurable: true });
-			}
-		} else if (!old) {
-			const handlers = Object.freeze({ stencil: handler("stencil"), stencilFrame: handler("stencilFrame") });
+	// Where window.webkit is the engine's (WKWebView, WebKitGTK), a page
+	// can't add to it: MyGo registers stencil with the engine instead
+	// (PageOptions.MessageHandlers). Elsewhere GoRex makes it here.
+	if (!window.webkit) {
+		const handler = (h) => Object.freeze({ postMessage(body) { push({ h, b: typeof body === "string" ? body : JSON.stringify(body) }); } });
+		const handlers = Object.freeze({ stencil: handler("stencil"), stencilFrame: handler("stencilFrame") });
+		try {
 			Object.defineProperty(window, "webkit", { value: Object.freeze({ messageHandlers: handlers }), configurable: true });
-		}
-	} catch (e) {}
+		} catch (e) {}
+	}
 
 	// The address the page changes itself, which no load tells.
 	let last = location.href;
