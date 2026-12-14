@@ -28,8 +28,8 @@ import (
 var previewAssets embed.FS
 
 // assetOrigin is where the page finds gorex-asset:// from: the scheme
-// itself, but on Windows, where custom schemes are http://<scheme>.localhost
-// and a page at one scheme can't name another.
+// itself, but on Windows and Android, where custom schemes are served at
+// http(s)://<scheme>.localhost and a page can't name the scheme itself.
 var assetOrigin = "gorex-asset://localhost"
 
 const (
