@@ -4,6 +4,26 @@ Each release's version is its heading in this file. The `version` in
 `mygo.json` must match the top heading. Otherwise `make website` refuses
 to build. It also refuses to build a version that is already published.
 
+## 0.1.29
+
+- omp can open its pages in your own Chrome, with your logins, on
+  Windows, macOS and Linux. Set omp's browser to My Chrome in Settings ›
+  Browser, then pick a Chrome profile or make one with New Chrome profile
+  for GoRex… in the row below. GoRex shows the one-time setup: Set up
+  Chrome…, then loading GoRex's extension in that profile with Load
+  unpacked. This works for omp in a session on this PC and on a host.
+- Each tab omp opens in Chrome shows as a pane in GoRex with a live view
+  of the page. Clicks, the mouse wheel and typing in the view go to the
+  page. Show in Chrome brings the tab forward, and Close tab closes it.
+  Live view pictures a second, in Settings › Browser, sets how often the
+  view updates (5 by default).
+- omp's browser settings moved to their own Browser page in Settings.
+- My Chrome no longer needs omp's Chrome extension or `omp
+  browser-relay install`. It uses GoRex's own extension instead.
+- On macOS, a click on a GoRex window that isn't in front now only
+  brings it forward. It no longer also closes an open dialog, such as
+  Settings.
+
 ## 0.1.28
 
 - Browser panes, on Windows: omp opens its pages in a browser pane
