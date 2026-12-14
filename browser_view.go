@@ -78,7 +78,7 @@ func (a *App) browserHeader(c *ui.Context, k *colors, t *Tab, p *Pane, focused, 
 					a.reveal(b.root)
 				}
 			})
-			if panel && iconButton(c, k, "x", "Hide Files", 26, 15).Tooltip(tip("Hide Files", &cmdToggleFiles)).Clicked() {
+			if (panel || t.Kind == paneEditor && narrow(c)) && iconButton(c, k, "x", "Hide Files", 26, 15).Tooltip(tip("Hide Files", &cmdToggleFiles)).Clicked() {
 				a.toggleFiles()
 			}
 		})
@@ -284,7 +284,7 @@ func (a *App) browserBody(c *ui.Context, k *colors, t *Tab, p *Pane) {
 			// pointer to come onto a row again.
 			a.holdGlance(p, item)
 			if byClick && !panel && !b.isDir[item] {
-				a.openFile(t, item, shift)
+				a.openFromBrowser(t, item, shift, narrow(c))
 			} else {
 				a.changed()
 			}
@@ -295,7 +295,7 @@ func (a *App) browserBody(c *ui.Context, k *colors, t *Tab, p *Pane) {
 				if panel {
 					a.peekFromPanel(t, item)
 				} else {
-					a.openFile(t, item, byClick || shift)
+					a.openFromBrowser(t, item, byClick || shift, narrow(c))
 				}
 			}
 		}
@@ -398,14 +398,15 @@ func (a *App) browserRow(c *ui.Context, k *colors, t *Tab, p *Pane, item string,
 		row.ContextMenu(func(m *ui.Menu) { a.panelMenu(m, t, p, item) })
 		return
 	}
+	drawer := narrow(c)
 	row.ContextMenu(func(m *ui.Menu) {
 		dir := b.isDir[item]
 		if !dir {
 			if m.Item("Open").Chosen() {
-				a.laterService(func() { a.openFile(t, item, false) })
+				a.laterService(func() { a.openFromBrowser(t, item, false, drawer) })
 			}
 			if m.Item("Open to the Side").Chosen() {
-				a.laterService(func() { a.openFile(t, item, true) })
+				a.laterService(func() { a.openFromBrowser(t, item, true, drawer) })
 			}
 			m.Separator()
 		}
@@ -423,6 +424,15 @@ func (a *App) browserRow(c *ui.Context, k *colors, t *Tab, p *Pane, item string,
 		}
 		a.opsMenu(m, p, item)
 	})
+}
+
+// openFromBrowser opens a file chosen in an editor tab's browser, and on a
+// narrow window closes the browser, a drawer there, for the file to show.
+func (a *App) openFromBrowser(t *Tab, item string, split, drawer bool) {
+	a.openFile(t, item, split)
+	if drawer {
+		t.FilesOpen = false
+	}
 }
 
 // gitColor is the color of a git status, as editors show them: changes

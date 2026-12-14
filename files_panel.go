@@ -14,12 +14,13 @@ import (
 // the shell changes directory, until its root is pinned. A click on a
 // file shows it in the popup over the terminal (openPeek).
 
-// toggleFiles shows or hides the active terminal tab's file panel. It
-// first opens on the focused terminal's folder; hidden, it keeps its
+// toggleFiles shows or hides the active terminal tab's file panel, or an
+// editor tab's browser where it is a drawer (a narrow window's). The file
+// panel first opens on the focused terminal's folder; hidden, it keeps its
 // root, pin and open folders for when it shows again.
 func (a *App) toggleFiles() {
 	t := a.tab()
-	if t == nil || t.Kind != paneTerminal {
+	if t == nil || t.Kind != paneTerminal && t.Kind != paneEditor {
 		return
 	}
 	if t.FilesOpen {
@@ -28,6 +29,13 @@ func (a *App) toggleFiles() {
 			t.setFocus(t.treeFocus())
 			a.focusReq = t.Focus
 		}
+		a.changed()
+		return
+	}
+	if t.Kind == paneEditor {
+		t.FilesOpen = true
+		t.setFocus(t.Browser)
+		a.focusReq = t.Browser
 		a.changed()
 		return
 	}

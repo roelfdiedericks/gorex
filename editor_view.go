@@ -150,6 +150,13 @@ func (a *App) fileHeader(c *ui.Context, k *colors, e *fileView, h *fileHost) {
 			if !show {
 				return
 			}
+			if t := h.tab; t != nil && t.Kind == paneEditor && narrow(c) {
+				// The tab's file browser, a drawer on a narrow window.
+				if iconButton(c, k, "folder-tree", "Show Files", 26, 15).Tooltip("Show Files").Clicked() {
+					h.take()
+					a.toggleFiles()
+				}
+			}
 			a.historyButtons(c, k, h.tab, h)
 			if lang := langName(e); lang != "" {
 				ui.Text(c, lang).FontSize(11.5).TextColor(k.textFaint).SingleLine().Margin(0, 6, 0, 0)

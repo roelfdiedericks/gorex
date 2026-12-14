@@ -212,7 +212,9 @@ func (a *App) newEditorTab(root string) *Tab {
 	if root == "" {
 		root = hostHome
 	}
-	t := &Tab{ID: a.id(), Kind: paneEditor, BrowserRatio: browserWidth}
+	// FilesOpen shows the browser where it is a drawer, a narrow window's,
+	// for a file to be chosen.
+	t := &Tab{ID: a.id(), Kind: paneEditor, BrowserRatio: browserWidth, FilesOpen: true}
 	t.Browser = a.newBrowserPane(t, &savedBrowser{Root: root, Hidden: is(a.eff.Editor.HiddenFiles)})
 	p := a.newEditorPane("")
 	t.Root = &Node{ID: a.id(), Pane: p}

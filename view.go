@@ -363,8 +363,20 @@ func (a *App) tabContent(c *ui.Context, k *colors, t *Tab) {
 	// The tree has the same parent with the files shown or not, for a
 	// pane dragged from one tab to another to keep its elements.
 	box := ui.Row(c.Key("editor-tab")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch)
-	if !t.showsFiles() {
+	// On a narrow window an editor tab's browser is a drawer: hidden until
+	// opened, it then covers the tab, and a file chosen in it closes it.
+	drawer := narrow(c) && t.Kind == paneEditor
+	if !t.showsFiles() || drawer && !t.FilesOpen {
 		box.Children(func() { a.tree(c, k, t).Grow(1).Basis(0) })
+		return
+	}
+	if drawer {
+		// The tree stays, with no width, for its panes to keep their
+		// elements.
+		box.Children(func() {
+			a.paneCard(c, k, t, t.Browser).Grow(1).Basis(0).MinHeight(0)
+			a.tree(c, k, t).Grow(0).Basis(0).MaxWidth(0)
+		})
 		return
 	}
 	bounds := box.Bounds()
