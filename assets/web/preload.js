@@ -32,15 +32,19 @@
 	Object.defineProperty(window, "__gorexPage", { value: plain, configurable: false, enumerable: false, writable: false });
 
 	// WebKit's message handlers, which omp's scripts post to as in Tern.
+	// Where the engine has its own (WKWebView, WebKitGTK), window.webkit is
+	// read-only, and GoRex's handlers go on its handler object, beside the
+	// engine's; elsewhere GoRex makes window.webkit.
 	const handler = (h) => Object.freeze({ postMessage(body) { push({ h, b: typeof body === "string" ? body : JSON.stringify(body) }); } });
+	const old = window.webkit && window.webkit.messageHandlers;
 	try {
-		const old = window.webkit && window.webkit.messageHandlers;
-		if (!old || !old.stencil) {
-			// The engine's own handlers stay reachable through the new ones.
-			const handlers = Object.create(old || null);
-			handlers.stencil = handler("stencil");
-			handlers.stencilFrame = handler("stencilFrame");
-			Object.defineProperty(window, "webkit", { value: Object.freeze(Object.assign(Object.create(window.webkit || null), { messageHandlers: Object.freeze(handlers) })), configurable: true });
+		if (old && !old.stencil) {
+			for (const h of ["stencil", "stencilFrame"]) {
+				Object.defineProperty(old, h, { value: handler(h), configurable: true });
+			}
+		} else if (!old) {
+			const handlers = Object.freeze({ stencil: handler("stencil"), stencilFrame: handler("stencilFrame") });
+			Object.defineProperty(window, "webkit", { value: Object.freeze({ messageHandlers: handlers }), configurable: true });
 		}
 	} catch (e) {}
 
