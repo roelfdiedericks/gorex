@@ -174,6 +174,9 @@ type OMP struct {
 	// step shows, 1 to 5.
 	FoldThinking *bool `json:"foldThinking,omitempty" kind:"look" label:"Fold thinking" group:"Transcript" note:"Thoughts fold to their first lines once the agent moves on"`
 	ThoughtLines int   `json:"thoughtLines,omitempty" kind:"look" label:"Thought lines" group:"Transcript" note:"How many lines a folded thought step shows, 1 to 5"`
+	// RunningColor is the color of running work: a running tool call's
+	// tint, icon and line (runningColors).
+	RunningColor string `json:"runningColor,omitempty" kind:"look" label:"Running color" group:"Transcript" note:"Tool calls while they run"`
 	// Motion animates the working indicators: the label's shimmer, the
 	// star, the context meter's sweep.
 	Motion *bool `json:"motion,omitempty" kind:"pc" label:"Animate working indicators" group:"Motion"`
@@ -299,7 +302,7 @@ var builtin = Settings{
 		Cursor: "block", Blink: on, Trail: on, Scrollback: 10000, Images: 320, CompressScrollback: on, CopyOnSelect: notOnMac, OptionAsAlt: off, Bell: "mark", Identity: "ghostty", StatusNotify: on,
 		CtrlCCopies: onWindows, CtrlVPastes: onWindows, InsertKeys: on, RightClickPastes: onWindows,
 	},
-	OMP: OMP{TSP: on, Size: 13, LineHeight: 1.5, DockWidth: 800, MessageWidth: 960, Spacing: "normal", FoldWork: on, FoldThinking: off, ThoughtLines: 1, Motion: on,
+	OMP: OMP{TSP: on, Size: 13, LineHeight: 1.5, DockWidth: 800, MessageWidth: 960, Spacing: "normal", FoldWork: on, FoldThinking: off, ThoughtLines: 1, RunningColor: "orange", Motion: on,
 		FileClick: "popup", FileCtrlClick: "tab", FileLinks: on},
 	Browser: Browser{Omp: "gorex", LivePictures: 5},
 	Editor: Editor{

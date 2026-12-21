@@ -43,6 +43,7 @@ func (a *App) applySettings() {
 		}
 	}
 	applyAppearance(&a.eff)
+	applyRunning(a.eff.OMP.RunningColor)
 	openssh.SetAgent(a.eff.Hosts.Agent)
 	if on := is(a.eff.General.Backup); ownKeys && (a.backup == nil || *a.backup != on) {
 		// Android's backups: on GoRex's Android alone.

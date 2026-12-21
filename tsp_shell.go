@@ -303,7 +303,7 @@ func (d *tspShellDraw) row(c *ui.Context, r map[string]any, last bool) {
 	case state == "fail" && !failedInSegs && !scope:
 		gutter = "×"
 	case v.running && activeSeg:
-		gutter, gutterCol = "▶", k.busy
+		gutter, gutterCol = "▶", k.live
 	case selected:
 		gutter, gutterCol = "›", k.busy
 	}
@@ -738,7 +738,7 @@ func (a *App) tspRunFoot(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surf
 						col = w
 					}
 				case "pending":
-					col = k.busy
+					col = k.live
 				}
 				ui.Row(c.Key(ch.ID)).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
 					if tone == "pending" && !sf.Closed {

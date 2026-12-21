@@ -25,6 +25,9 @@ type colors struct {
 	tileRim                               ui.Color
 
 	busy, attention, exited ui.Color
+	// live is the color of work running in a surface: the Running color
+	// setting's (applyRunning).
+	live ui.Color
 
 	panel, panelBorder, panelSel, backdrop ui.Color
 }
@@ -57,6 +60,7 @@ var lightColors = colors{
 	tileRim:     ui.RGBA(255, 255, 255, 0.95),
 
 	busy:      ui.Hex("#34a853"),
+	live:      ui.Hex("#d9730d"),
 	attention: ui.Hex("#f59e0b"),
 	exited:    ui.Hex("#a1a1a6"),
 
@@ -94,6 +98,7 @@ var darkColors = colors{
 	tileRim:     ui.RGBA(255, 255, 255, 0.22),
 
 	busy:      ui.Hex("#4ade80"),
+	live:      ui.Hex("#f59e42"),
 	attention: ui.Hex("#fbbf24"),
 	exited:    ui.Hex("#636366"),
 
@@ -101,6 +106,27 @@ var darkColors = colors{
 	panelBorder: ui.RGBA(255, 255, 255, 0.1),
 	panelSel:    ui.RGBA(108, 178, 255, 0.18),
 	backdrop:    ui.RGBA(0, 0, 0, 0.2),
+}
+
+// runningColors are the colors of the Running color setting, for light
+// and dark windows, Tern's orange the default.
+var runningColors = map[string][2]ui.Color{
+	"orange": {ui.Hex("#d9730d"), ui.Hex("#f59e42")},
+	"amber":  {ui.Hex("#b7791f"), ui.Hex("#fbbf24")},
+	"purple": {ui.Hex("#8b5cf6"), ui.Hex("#a86af4")},
+	"blue":   {ui.Hex("#2563eb"), ui.Hex("#60a5fa")},
+	"green":  {ui.Hex("#34a853"), ui.Hex("#4ade80")},
+	"pink":   {ui.Hex("#db2777"), ui.Hex("#f472b6")},
+}
+
+// applyRunning sets the color of running work by the setting's name,
+// orange for one it does not know.
+func applyRunning(name string) {
+	c, ok := runningColors[name]
+	if !ok {
+		c = runningColors["orange"]
+	}
+	lightColors.live, darkColors.live = c[0], c[1]
 }
 
 func colorsOf(c *ui.Context) *colors {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"path"
 	"strings"
 	"time"
@@ -22,10 +23,19 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 	frame, _ := n.Props["frame"].(string)
 	intent, _ := n.Props["intent"].(string)
 	_, body, collapsed := a.tspFold(p, sf, n)
-	flat := frame == "inline" || a.tspFlat > 0
+	nested := a.tspFlat > 0
+	flat := frame == "inline" || nested
+	// A running call is tinted in the running color, its icon breathing
+	// and a line down its body, as Tern's.
+	running := status == "running" || status == "pending"
 	tool := ui.Column(key).Gap(8).FillWidth()
 	if !flat {
-		tool.Radius(cardR).Background(k.card).Border(1, k.cardBorder).Padding(10, 14)
+		bg := k.card
+		if running {
+			bg = k.live.Alpha(liveTint(c.Theme().Dark)).Over(k.card)
+		}
+		tool.Radius(cardR).Background(bg).Border(1, k.cardBorder).Padding(10, 14).
+			Transition(ui.ElementTransition{Colors: true, Duration: 300 * time.Millisecond})
 	}
 	tool.Children(func() {
 		// The head as Tern's: a quiet line, a faint rounded tint under
@@ -48,7 +58,7 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 			ic := k.textMuted
 			switch status {
 			case "running", "pending":
-				ic = k.busy
+				ic = k.live
 			case "error", "failed":
 				ic = k.attention
 			}
@@ -57,10 +67,17 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 				// Tern's shell tools: a terminal in a box.
 				glyph = icon("square-terminal")
 			}
+			var ie ui.Element
 			if glyph != nil {
-				ui.Icon(c.Key("icon"), glyph).Size(14, 14).TextColor(ic).Shrink(0)
+				ie = ui.Icon(c.Key("icon"), glyph).Size(14, 14).TextColor(ic).Shrink(0)
 			} else {
-				a.tspIcon(c, k, tspToolIcon(name))
+				ie = a.tspIcon(c, k, tspToolIcon(name))
+			}
+			if running && a.tspMotion() && !sf.Closed {
+				// Breathing: from whole to 0.45 and back in 1.6s.
+				phase := float64(time.Now().UnixMilli()%1600) / 1600
+				ie.Opacity(float32(0.725 + 0.275*math.Cos(2*math.Pi*phase)))
+				c.After(60 * time.Millisecond)
 			}
 			a.tspRich(c, k, n.Props["title"], 13, false).FontWeight(500).Shrink(0)
 			if target := n.Props["target"]; target != nil {
@@ -192,6 +209,9 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 			}
 			a.tspToolName = outer
 			a.tspFlat--
+			if running && !nested {
+				a.tspRunLine(c, k, sf, flat)
+			}
 		}
 		if !collapsed {
 			ui.Column(c.Key("body")).Gap(8).FillWidth().Children(drawBody)
@@ -280,29 +300,69 @@ func (a *App) tspToolTarget(c *ui.Context, k *colors, v any, kind string, link, 
 	return t
 }
 
-// tspToolIcon is the icon of a tool by its name.
+// tspToolIcon is the icon of a tool by its name: Tern's (its icons.rs
+// ROLES), else by what the name says.
 func tspToolIcon(name string) string {
+	if ic, ok := tspToolIcons[name]; ok {
+		return ic
+	}
 	switch {
-	case name == "bash" || name == "shell" || strings.HasSuffix(name, "exec"):
+	case strings.HasSuffix(name, "exec"):
 		return "terminal"
-	case name == "read" || name == "view":
-		return "file"
-	case name == "edit" || name == "write" || name == "patch" || name == "apply_patch":
-		return "pencil"
-	case name == "grep" || name == "find" || name == "search" || name == "glob" || strings.Contains(name, "search"):
+	case strings.Contains(name, "search"):
 		return "search"
-	case name == "web_search" || name == "fetch" || name == "browser":
-		return "globe"
-	case name == "task" || name == "agent":
-		return "bot"
-	case name == "eval" || name == "python" || name == "js":
-		return "file-code"
-	case name == "todo" || name == "todo_write":
-		return "check"
 	case strings.HasPrefix(name, "mcp__"):
 		return "server"
 	}
 	return "activity"
+}
+
+// tspToolIcons are the icons of omp's tools by name, as Tern draws them.
+var tspToolIcons = map[string]string{
+	"bash": "terminal", "shell": "terminal", "eval": "code", "python": "file-code", "js": "file-code",
+	"edit": "pencil", "patch": "pencil", "write": "file-plus", "changes": "file-pen", "apply_patch": "diff",
+	"ast-edit": "wand", "ast_edit": "wand", "read": "file-text", "view": "file-text", "notebook": "file-text",
+	"grep": "search", "search": "search", "glob": "search", "find": "sparkle", "ls": "folder",
+	"web": "globe", "web_search": "globe", "fetch": "globe", "browser": "globe",
+	"todo": "list-checks", "todo_write": "list-checks", "task": "users", "agent": "users", "agent_control": "send",
+	"ask": "message-square", "irc": "message-square", "plan_mode": "clipboard", "review": "shield",
+	"compaction": "minimize-2", "memory": "brain", "proc": "activity", "jobs": "activity", "wait": "timer",
+	"lsp": "braces", "image": "image", "user": "users", "assistant": "sparkle", "thinking": "sparkle",
+	"think": "sparkle", "skill": "zap", "summary": "history", "context": "layers", "error": "circle-x",
+	"custom": "box", "hook": "link",
+}
+
+// liveTint is how much of the running color tints a running call's card:
+// a little more in dark windows, as Tern's.
+func liveTint(dark bool) float32 {
+	if dark {
+		return 0.12
+	}
+	return 0.1
+}
+
+// tspRunLine draws a running call's line down the left of its body: in a
+// card's margin, or for an inline call (flat) on the left edge of what
+// its body shows, as Tern's runs open on the line. The running color
+// with a soft glow, down to a dot near the body's end that breathes out
+// a ring every two seconds.
+func (a *App) tspRunLine(c *ui.Context, k *colors, sf *rex.Surface, flat bool) {
+	x := float32(-7) // the line's middle
+	if flat {
+		x = 1
+	}
+	const end = 10 // its end, above the body's
+	ui.Box(c.Key("run-line")).Absolute().Left(x-1).Top(0).Bottom(end).Width(2).Radius(1).Background(k.live).
+		Shadow(0, 0, 10, 0, k.live.Alpha(0.55))
+	if a.tspMotion() && !sf.Closed {
+		if t := float32(time.Now().UnixMilli()%2000) / 2000; t < 0.7 {
+			d := 7 + 12*t/0.7
+			ui.Box(c.Key("run-ring")).Absolute().Left(x-d/2).Bottom(end-d/2).Size(d, d).Radius(d/2).
+				Background(k.live.Alpha(0.55 * (1 - t/0.7)))
+		}
+		c.After(60 * time.Millisecond)
+	}
+	ui.Box(c.Key("run-dot")).Absolute().Left(x-3.5).Bottom(end-3.5).Size(7, 7).Radius(3.5).Background(k.live)
 }
 
 // tspChips draws chips: badges of text and tone, with their tooltips.

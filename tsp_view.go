@@ -3059,6 +3059,10 @@ var tspIcons = map[string]string{
 	"list": "list-checks", "list-checks": "list-checks", "box": "puzzle", "puzzle": "puzzle", "plug": "plug",
 	"sparkle": "sparkles", "wrench": "wrench", "palette": "palette", "grid": "layout-grid", "columns": "columns-2",
 	"selection": "square-dot", "wand": "wand",
+	// Tern's tool icons (tspToolIcon).
+	"code": "code", "file-plus": "file-plus", "file-text": "file-text", "file-pen": "file-pen", "send": "send",
+	"message-square": "message-square", "clipboard": "clipboard", "shield": "shield", "timer": "timer",
+	"braces": "braces", "image": "image", "zap": "zap", "circle-x": "circle-x", "minimize-2": "minimize-2",
 	// omp's settings pages.
 	"appearance": "palette", "interaction": "mouse-pointer-click", "context": "layers", "memory": "brain",
 	"files": "file", "shell": "terminal", "tools": "wrench", "tasks": "list-checks", "providers": "plug",
@@ -3181,7 +3185,7 @@ func (a *App) tspStatus(c *ui.Context, k *colors, status string) {
 	color := k.textMuted
 	switch status {
 	case "running":
-		color = k.busy
+		color = k.live
 	case "done":
 		color = k.busy
 	case "error", "failed":
