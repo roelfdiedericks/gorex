@@ -17,13 +17,69 @@ import (
 // right while the pointer is over it.
 func (a *App) tspThought(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) ui.Element {
 	head, body, collapsed := a.tspFold(p, sf, n)
-	size := a.tspMsg(12)
-	thought := k.textMuted
-	if col, ok := a.spanColor(k, "thinkingText"); ok {
-		thought = col
+	look := a.thoughtLook(k)
+	size := look.size
+	// Unless Fold thinking is on, no thought folds, as in Tern: it stays
+	// open, and a finished one shows no heading. Not one omp hides while
+	// it streams (it sends it folded only while its thinking is hidden).
+	live := workLive(n)
+	hidden, _ := n.Props["collapsed"].(bool)
+	held := !a.tspLook().foldThinking && !(live && hidden)
+	if held {
+		collapsed = false
 	}
 	sec := ui.Column(key).FillWidth()
 	showCopy := a.tspRevealing(c, p, sf, n.ID+"#copy", sec.Hovered())
+	copyText := ""
+	for _, b := range body {
+		if b.Kind == "md" {
+			copyText, _ = b.Props["text"].(string)
+		}
+	}
+	copyButton := func() {
+		if copyText == "" {
+			return
+		}
+		target, d := float32(0), 100*time.Millisecond
+		if showCopy {
+			target, d = 1, 180*time.Millisecond
+		}
+		btn := ui.Box(c.Key("copy")).Size(24, 24).Radius(7).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
+			Cursor(ui.CursorPointer).Tooltip("Copy thought").Label("Copy thought")
+		btn.Opacity(btn.Animate("reveal", target, d))
+		col := k.textMuted
+		if btn.Hovered() {
+			btn.Background(k.text.Alpha(0.06))
+			col = k.text
+		}
+		btn.Children(func() { ui.Icon(c, icon("copy")).Size(14, 14).TextColor(col) })
+		if showCopy && btn.Clicked() {
+			a.services.WriteClipboard(copyText)
+		}
+	}
+	drawBody := func(indent float32) {
+		ui.Column(c.Key("body")).FillWidth().MinWidth(0).Padding(0, 0, 0, indent).Margin(4, 0, 2, 0).Italic().
+			Children(func() {
+				was := a.tspThoughtBody
+				a.tspThoughtBody = look
+				for _, ch := range body {
+					if ch.Kind == "md" {
+						a.tspRail(c, k, t, p, sf, n, ch, railSeat{current: a.tspCurrentThought == n.ID})
+						continue
+					}
+					a.tspNode(c, k, t, p, sf, ch)
+				}
+				a.tspThoughtBody = was
+			})
+	}
+	if held && !live {
+		// No heading: the thought's steps, its Copy over their corner.
+		sec.Children(func() {
+			drawBody(0)
+			ui.Box(c.Key("corner")).Absolute().Top(0).Right(0).Children(copyButton)
+		})
+		return sec
+	}
 	sec.Children(func() {
 		h := ui.Row(c.Key("head")).Gap(4).AlignItems(ui.Center).FillWidth().MinHeight(24).Unselectable()
 		ink := k.textMuted
@@ -33,7 +89,7 @@ func (a *App) tspThought(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *P
 		h.Children(func() {
 			label := ui.Row(c.Key("label")).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0)
 			label.Children(func() { a.tspThoughtHead(c, k, t, p, sf, head, size, ink) })
-			if !sf.Closed {
+			if !sf.Closed && !held {
 				open := float32(1)
 				if collapsed {
 					open = 0
@@ -43,49 +99,30 @@ func (a *App) tspThought(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *P
 				ch.Rotate(-90 * (1 - ch.Animate("open", open, 260*time.Millisecond)))
 			}
 			ui.Box(c.Key("room")).Grow(1)
-			copyText := ""
-			for _, b := range body {
-				if b.Kind == "md" {
-					copyText, _ = b.Props["text"].(string)
-				}
-			}
-			if copyText != "" {
-				target, d := float32(0), 100*time.Millisecond
-				if showCopy {
-					target, d = 1, 180*time.Millisecond
-				}
-				btn := ui.Box(c.Key("copy")).Size(24, 24).Radius(7).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
-					Cursor(ui.CursorPointer).Tooltip("Copy thought").Label("Copy thought")
-				btn.Opacity(btn.Animate("reveal", target, d))
-				col := k.textMuted
-				if btn.Hovered() {
-					btn.Background(k.text.Alpha(0.06))
-					col = k.text
-				}
-				btn.Children(func() { ui.Icon(c, icon("copy")).Size(14, 14).TextColor(col) })
-				if showCopy && btn.Clicked() {
-					a.services.WriteClipboard(copyText)
-				}
-			}
+			copyButton()
 		})
 		// The fold follows a click on the heading; the heading lights its
-		// text, not a background, as Tern's.
-		a.tspFoldHead(h, p, sf, n, collapsed)
+		// text, not a background, as Tern's. A thought held open has none.
+		if !held {
+			a.tspFoldHead(h, p, sf, n, collapsed)
+		}
 		h.Background(ui.Transparent)
 		if collapsed {
 			return
 		}
-		ui.Column(c.Key("body")).FillWidth().MinWidth(0).Padding(0, 0, 0, 16).Margin(4, 0, 2, 0).Italic().
-			Children(func() {
-				was := a.tspThoughtBody
-				a.tspThoughtBody = &tspThoughtLook{color: thought, size: size}
-				for _, ch := range body {
-					a.tspNode(c, k, t, p, sf, ch)
-				}
-				a.tspThoughtBody = was
-			})
+		drawBody(16)
 	})
 	return sec
+}
+
+// thoughtLook is how a thought's text draws: in omp's thinking color,
+// smaller than the answer.
+func (a *App) thoughtLook(k *colors) *tspThoughtLook {
+	look := &tspThoughtLook{color: k.textMuted, size: a.tspMsg(12)}
+	if col, ok := a.spanColor(k, "thinkingText"); ok {
+		look.color = col
+	}
+	return look
 }
 
 // tspThoughtLook is how a thought's Markdown draws: its color and size.

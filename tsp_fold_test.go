@@ -172,21 +172,25 @@ func TestWorkRunHoldsNoLoneStep(t *testing.T) {
 		}
 		return n
 	}
-	if show, held := workProject(steps(6, true), false, none); held != 0 || count(show, workLine) != 6 {
+	project := func(r *workRun, all bool, opened func(*workStep) bool) ([]workShow, int) {
+		show, _, held := workProject(r, all, opened, false, nil)
+		return show, held
+	}
+	if show, held := project(steps(6, true), false, none); held != 0 || count(show, workLine) != 6 {
 		t.Errorf("6 steps: %d held, %d lines; want 0 and 6", held, count(show, workLine))
 	}
-	if show, held := workProject(steps(7, true), false, none); held != 2 || count(show, workLine) != 5 {
+	if show, held := project(steps(7, true), false, none); held != 2 || count(show, workLine) != 5 {
 		t.Errorf("7 steps: %d held, %d lines; want 2 and 5", held, count(show, workLine))
 	}
-	show, held := workProject(steps(7, false), false, none)
+	show, held := project(steps(7, false), false, none)
 	if held != 2 || count(show, workLine) != 4 || show[6] != workNow {
 		t.Errorf("7 steps working: %d held, %d lines, last %v; want 2, 4 and whole", held, count(show, workLine), show[6])
 	}
-	if show, held := workProject(steps(7, true), true, none); held != 0 || count(show, workLine) != 7 {
+	if show, held := project(steps(7, true), true, none); held != 0 || count(show, workLine) != 7 {
 		t.Errorf("7 steps shown all: %d held, %d lines", held, count(show, workLine))
 	}
 	opened := func(s *workStep) bool { return s.nodes[0].ID == "g" }
-	if show, _ := workProject(steps(7, true), false, opened); show[6] != workOpened {
+	if show, _ := project(steps(7, true), false, opened); show[6] != workOpened {
 		t.Errorf("an opened step shows %v", show[6])
 	}
 }

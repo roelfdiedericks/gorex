@@ -968,6 +968,30 @@ func workHash(h uint64, s string) uint64 {
 	return h
 }
 
+// workCurrentThought is the id of the thought section main ends with,
+// which nothing follows, "" for none.
+func workCurrentThought(main *rex.TSPNode) string {
+	for i := len(main.Children) - 1; i >= 0; i-- {
+		n := main.Children[i]
+		if n.Kind == "toast" {
+			continue
+		}
+		if !workReplyShaped(n) {
+			return ""
+		}
+		for j := len(n.Children) - 1; j >= 0; j-- {
+			if ch := n.Children[j]; !workFooter(ch) {
+				if workThought(ch) {
+					return ch.ID
+				}
+				return ""
+			}
+		}
+		return ""
+	}
+	return ""
+}
+
 // workItems are the items of main, the main region of surface sf in
 // pane p: read again when it changed, each run's revision with how the
 // user folded it, for the culling.
@@ -1017,8 +1041,9 @@ func (p *Pane) flipWork(sf *rex.Surface, key string) {
 }
 
 // workShow is what a step of a run shows: nothing (the head holds it),
-// its line, its line and its blocks (the user opened it), or its blocks
-// alone (the step the agent works on, or a thought still streaming).
+// its line, its line and its blocks (the user opened it), its blocks
+// alone (the step the agent works on, or a thought still streaming), or
+// a thought's steps on the run's lines (inline, under Fold thinking off).
 type workShow int
 
 const (
@@ -1026,38 +1051,59 @@ const (
 	workLine
 	workOpened
 	workNow
+	workInline
 )
 
 // workProject is what each step of run r shows, with all its steps
-// shown (all) or the last few, and how many the head holds. A run
-// shows its last workRecent+1 steps, holding those before them only
-// when two or more.
-func workProject(r *workRun, all bool, opened func(*workStep) bool) (show []workShow, held int) {
+// shown (all) or the last few, how many the head holds, and of a thought
+// read inline (inline: thoughts never fold) how many of its steps the
+// head holds (skip). A run shows its last workRecent+1 steps, a thought
+// read inline counting a step for each step of its text (units), holding
+// those before them only when two or more.
+func workProject(r *workRun, all bool, opened func(*workStep) bool, inline bool, units func(*workStep) int) (show []workShow, skip []int, held int) {
 	working := r.working()
 	now := func(i int) bool { return working && i == len(r.steps)-1 || r.steps[i].live }
+	reads := func(i int) bool { return inline && r.steps[i].act == workThoughts }
+	count := func(i int) int {
+		if reads(i) && !now(i) {
+			return units(r.steps[i])
+		}
+		return 1
+	}
 	extra := 0
 	if !all {
-		extra = max(0, len(r.steps)-(workRecent+1))
+		for i := range r.steps {
+			extra += count(i)
+		}
+		extra = max(0, extra-(workRecent+1))
 	}
 	if extra < 2 {
 		extra = 0
 	}
-	show = make([]workShow, len(r.steps))
+	show, skip = make([]workShow, len(r.steps)), make([]int, len(r.steps))
 	for i, s := range r.steps {
+		n := count(i)
+		h := 0
+		if !now(i) {
+			h = min(extra, n)
+		}
+		extra -= h
+		held += h
+		skip[i] = h
 		switch {
 		case now(i):
 			show[i] = workNow
-		case extra > 0:
-			extra--
-			held++
+		case h == n:
 			show[i] = workGone
+		case reads(i):
+			show[i] = workInline
 		case opened(s):
 			show[i] = workOpened
 		default:
 			show[i] = workLine
 		}
 	}
-	return show, held
+	return show, skip, held
 }
 
 // workingLabel is a working run's head, its word shimmering.
@@ -1069,12 +1115,13 @@ var workingLabel = &rex.TSPNode{ID: "work-label", Kind: "text", Props: map[strin
 func (a *App) tspWorkRun(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, r *workRun) ui.Element {
 	key := r.key()
 	all := p.workOpen(sf, "all/"+key)
-	show, held := workProject(r, all, func(s *workStep) bool { return p.workOpen(sf, "open/"+s.nodes[0].ID) })
+	show, skip, held := workProject(r, all, func(s *workStep) bool { return p.workOpen(sf, "open/"+s.nodes[0].ID) },
+		!a.tspLook().foldThinking, func(s *workStep) int { return a.workUnits(p, sf, s) })
 	col := ui.Column(c.Key("work-" + key)).FillWidth()
 	col.Children(func() {
 		a.workHead(c, k, p, sf, r, all)
 		if held > 0 && slices.ContainsFunc(show, func(s workShow) bool { return s != workGone }) {
-			a.workMore(c, k, p, sf, r, show, held)
+			a.workMore(c, k, p, sf, r, skip, held)
 		}
 		for i, s := range r.steps {
 			switch show[i] {
@@ -1085,10 +1132,72 @@ func (a *App) tspWorkRun(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surf
 				a.workBlocks(c, k, t, p, sf, s, true)
 			case workNow:
 				a.workBlocks(c, k, t, p, sf, s, false)
+			case workInline:
+				a.workInline(c, k, t, p, sf, s, skip[i])
 			}
 		}
 	})
 	return col
+}
+
+// workSections are the thought sections of thoughts step s: its thought
+// sections, or those of its replies.
+func workSections(s *workStep) []*rex.TSPNode {
+	var secs []*rex.TSPNode
+	for _, n := range s.nodes {
+		if workThought(n) {
+			secs = append(secs, n)
+			continue
+		}
+		for _, ch := range n.Children {
+			if workThought(ch) {
+				secs = append(secs, ch)
+			}
+		}
+	}
+	return secs
+}
+
+// workUnits is how many steps the text of thoughts step s reads.
+func (a *App) workUnits(p *Pane, sf *rex.Surface, s *workStep) int {
+	n := 0
+	for _, sec := range workSections(s) {
+		for _, ch := range sec.Children {
+			if ch.Kind == "md" {
+				n += a.railLen(p, sf, ch, workLive(sec))
+			}
+		}
+	}
+	return max(1, n)
+}
+
+// workInline draws thoughts step s on the run's lines: the steps of its
+// text, but the first skip, which the head holds; the first shown marked
+// by a brain.
+func (a *App) workInline(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, s *workStep, skip int) {
+	ui.Column(c.Key("inline-" + s.nodes[0].ID)).FillWidth().Margin(0, 0, a.tspGap(2), 0).Italic().Children(func() {
+		was, wasDraw := a.tspThoughtBody, a.tspWorkDraw
+		// The size of the run's lines, as Tern's.
+		look := a.thoughtLook(k)
+		look.size = a.tspText(13)
+		a.tspThoughtBody, a.tspWorkDraw = look, true
+		shown := false
+		for _, sec := range workSections(s) {
+			live := workLive(sec)
+			for _, ch := range sec.Children {
+				if ch.Kind != "md" {
+					continue
+				}
+				if n := a.railLen(p, sf, ch, live); skip >= n {
+					skip -= n
+					continue
+				}
+				a.tspRail(c, k, t, p, sf, sec, ch, railSeat{skip: skip, inline: true, joined: shown, current: a.tspCurrentThought == sec.ID})
+				skip, shown = 0, true
+			}
+		}
+		a.tspThoughtBody, a.tspWorkDraw = was, wasDraw
+	})
 }
 
 // workRow starts a line of a run: its head, the held steps' icons, a
@@ -1131,9 +1240,10 @@ func (a *App) workHead(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, r *wo
 	})
 }
 
-// workMore draws the icons of the steps run r holds, each kind once in
-// the order they first come, and how many it holds; a click shows them.
-func (a *App) workMore(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, r *workRun, show []workShow, held int) {
+// workMore draws the icons of the steps run r holds (skip: how much of
+// each), each kind once in the order they first come, and how many it
+// holds; a click shows them.
+func (a *App) workMore(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, r *workRun, skip []int, held int) {
 	row := a.workRow(c, k, p, sf, "more", 26, "all/"+r.key(), false)
 	ink := k.textMuted
 	if row.Hovered() {
@@ -1142,7 +1252,7 @@ func (a *App) workMore(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, r *wo
 	row.Children(func() {
 		var seen []string
 		for i, s := range r.steps {
-			if show[i] != workGone || len(seen) == workIcons {
+			if skip[i] == 0 || len(seen) == workIcons {
 				continue
 			}
 			if ic := s.icon(); !slices.Contains(seen, ic) {

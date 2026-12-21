@@ -126,6 +126,12 @@ type Pane struct {
 	// the user opened, by surface image and key (tsp_fold.go).
 	workScans map[uint32]*workScan
 	workFolds map[string]bool
+	// rails are the texts of the pane's surfaces' thoughts read as steps,
+	// railOpen the steps the user opened or folded, and railSeen when
+	// each streamed last, by surface image and node id (tsp_rail.go).
+	rails    map[string]*railText
+	railOpen map[string]bool
+	railSeen map[string]time.Time
 	// shellHover is the step under the pointer in each shell node of the
 	// pane's surfaces, by surface image and node id (tspShell).
 	shellHover map[string]string
@@ -502,6 +508,9 @@ type App struct {
 	tspTaken    map[string]bool
 	tspWorkDraw bool
 	tspUnfold   map[string]bool
+	// tspCurrentThought is the thought section the main region being
+	// drawn ends with, which nothing follows (tsp_rail.go).
+	tspCurrentThought string
 	// tspUserBody tells that a prompt bubble's Markdown is being drawn
 	// (tspPrompt): Tern's 1.5 lines and 8 DIP between paragraphs.
 	tspUserBody bool

@@ -2699,6 +2699,13 @@ func tspMeterFill(k *colors, n *rex.TSPNode) ui.Color {
 }
 
 func (a *App) tspChildren(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) {
+	if n.ID == "main" && !a.tspPinned {
+		// The thought the transcript ends with folds once anything
+		// follows it (tsp_rail.go).
+		was := a.tspCurrentThought
+		a.tspCurrentThought = workCurrentThought(n)
+		defer func() { a.tspCurrentThought = was }()
+	}
 	if n.ID == "main" && !a.tspPinned && a.tspLook().foldWork {
 		// A transcript: the agent's work folds (tsp_fold.go).
 		s := a.workItems(p, sf, n)
