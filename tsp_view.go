@@ -474,6 +474,37 @@ func (a *App) tspHold(el ui.Element) {
 // rows of its content, and of the dock pinned under it.
 type tspSize struct{ rows, dock int }
 
+// composerShadow raises the composer's card as Tern's (themes.css
+// --pop-shadow, --rim): outside, a hairline edge, a contact shadow, a
+// near one and a soft drop; inside, a rim of white, strongest at the
+// top, faint down the sides, a little more at the bottom. Over output
+// scrolled under the dock (busy, as Tern's backdrop-busy) the shadows
+// cast 1.6 times as dark and a quarter wider, eased over 0.3s; anim is
+// the element that keeps the easing.
+func (a *App) composerShadow(card, anim ui.Element, p *Pane) {
+	busy := float32(0)
+	if !p.term.AtBottom() {
+		busy = 1
+	}
+	b := anim.AnimateTo("shadow-busy", busy, ui.Animation{Duration: 300 * time.Millisecond})
+	edge, contact, near, drop := float32(0.60), float32(0.35), float32(0.30), float32(0.55)
+	top, side, bottom := float32(0.04), float32(0.025), float32(0.03)
+	if !a.dark {
+		edge, contact, near, drop = 0.17, 0.015, 0.025, 0.09
+		top, side, bottom = 0.95, 0.30, 0.55
+	}
+	dark, wide := 1+0.6*b, 1+0.25*b
+	black := func(alpha float32) ui.Color { return ui.RGBA(0, 0, 0, min(alpha, 1)) }
+	white := func(alpha float32) ui.Color { return ui.RGBA(255, 255, 255, alpha) }
+	card.Shadow(0, 0, 0, 0.5, black(edge)).
+		Shadow(0, 1, 2*wide, 0, black(contact*dark)).
+		Shadow(0, 3, 8*wide, 0, black(near*dark)).
+		Shadow(0, 8, 21*wide, -7, black(drop*dark)).
+		InsetShadow(0, 0, 0, 1, white(side)).
+		InsetShadow(0, 1, 0, 0, white(top)).
+		InsetShadow(0, -1, 0, 0, white(bottom))
+}
+
 // tspDocked reports whether a surface has a dock region, as the server
 // pads it for (rex.Surface.docked).
 func tspDocked(sf *rex.Surface) bool { return tspDockRegion(sf) != nil }
@@ -621,9 +652,10 @@ func (a *App) tspComposer(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *
 		if !a.dark {
 			raised = k.bgBottom.Mix(ui.RGB(255, 255, 255), 0.7)
 		}
-		cardEl := ui.Column(c).FillWidth().Radius(tspComposerR).Background(raised).Shadow(0, 10, 28, -8, ui.RGBA(0, 0, 0, 0.22))
+		cardEl := ui.Column(c).FillWidth().Radius(tspComposerR).Background(raised)
+		a.composerShadow(cardEl, col, p)
 		cardEl.Children(func() {
-			ui.Column(c).Gap(10).FillWidth().Radius(tspComposerR).Border(1, k.bgBottom.Mix(k.text, 0.1)).Padding(16, 16, 14, 16).Children(func() {
+			ui.Column(c).Gap(10).FillWidth().Radius(tspComposerR).Padding(16, 16, 14, 16).Children(func() {
 				// While the tray's row shows, its lit card and MAIN tell
 				// what is viewed and lead back: the Viewing line hides,
 				// as Tern's.
