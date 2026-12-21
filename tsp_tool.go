@@ -200,21 +200,30 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 		if len(body) == 0 {
 			return
 		}
+		// A running call's line (tspRunLine) takes a bead for each helper
+		// call its rows show (tspStatusRow), placed by where the last
+		// frame laid them out in the body.
+		var bodyEl ui.Element
+		beading := running && !nested
 		drawBody := func() {
 			a.tspFlat++
-			outer := a.tspToolName
-			a.tspToolName = name
+			outer, outerBeading := a.tspToolName, a.tspBeading
+			a.tspToolName, a.tspBeading = name, beading
+			if beading {
+				a.tspBeads = a.tspBeads[:0]
+			}
 			for _, ch := range body {
 				a.tspNode(c, k, t, p, sf, ch)
 			}
-			a.tspToolName = outer
+			a.tspToolName, a.tspBeading = outer, outerBeading
 			a.tspFlat--
-			if running && !nested {
-				a.tspRunLine(c, k, sf, flat)
+			if beading {
+				a.tspRunLine(c, k, sf, flat, bodyEl)
 			}
 		}
 		if !collapsed {
-			ui.Column(c.Key("body")).Gap(8).FillWidth().Children(drawBody)
+			bodyEl = ui.Column(c.Key("body")).Gap(8).FillWidth()
+			bodyEl.Children(drawBody)
 			return
 		}
 		// Collapsed: the body's head or its tail, as many lines as the
@@ -222,7 +231,8 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 		switch pv := n.Props["preview"].(type) {
 		case string:
 			if pv == "children" {
-				ui.Column(c.Key("body")).Gap(8).FillWidth().Children(drawBody)
+				bodyEl = ui.Column(c.Key("body")).Gap(8).FillWidth()
+				bodyEl.Children(drawBody)
 			}
 		case map[string]any:
 			lines, tail := pv["lines"].(float64)
@@ -232,11 +242,11 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 			if lines <= 0 {
 				return
 			}
-			clip := ui.Column(c.Key("body")).Gap(8).FillWidth().MaxHeight(float32(lines) * 18).Clip()
+			bodyEl = ui.Column(c.Key("body")).Gap(8).FillWidth().MaxHeight(float32(lines) * 18).Clip()
 			if tail {
-				clip.Justify(ui.End)
+				bodyEl.Justify(ui.End)
 			}
-			clip.Children(drawBody)
+			bodyEl.Children(drawBody)
 		}
 	})
 	return tool
@@ -345,8 +355,9 @@ func liveTint(dark bool) float32 {
 // card's margin, or for an inline call (flat) on the left edge of what
 // its body shows, as Tern's runs open on the line. The running color
 // with a soft glow, down to a dot near the body's end that breathes out
-// a ring every two seconds.
-func (a *App) tspRunLine(c *ui.Context, k *colors, sf *rex.Surface, flat bool) {
+// a ring every two seconds, with a bead beside each helper call's row
+// in the body (a.tspBeads), grey, or red for a failed one, as Tern's.
+func (a *App) tspRunLine(c *ui.Context, k *colors, sf *rex.Surface, flat bool, body ui.Element) {
 	x := float32(-7) // the line's middle
 	if flat {
 		x = 1
@@ -363,7 +374,35 @@ func (a *App) tspRunLine(c *ui.Context, k *colors, sf *rex.Surface, flat bool) {
 		c.After(60 * time.Millisecond)
 	}
 	ui.Box(c.Key("run-dot")).Absolute().Left(x-3.5).Bottom(end-3.5).Size(7, 7).Radius(3.5).Background(k.live)
+	if len(a.tspBeads) == 0 {
+		return
+	}
+	top := body.Bounds()
+	if top.H == 0 {
+		return
+	}
+	failed, _ := a.spanColor(k, "error")
+	for i, b := range a.tspBeads {
+		r := b.row.Bounds()
+		if r.H == 0 {
+			continue
+		}
+		ink := k.textFaint
+		if b.failed {
+			ink = failed
+		}
+		ui.Box(c.Key(tspBeadKey(i))).Absolute().Left(x-3).Top(r.Y+r.H/2-top.Y-3).Size(6, 6).Radius(3).Background(ink)
+	}
 }
+
+// tspBead is a helper call's row on a running call's line (tspRunLine),
+// whose bead is keyed by its index (tspBeadKey).
+type tspBead struct {
+	row    ui.Element
+	failed bool
+}
+
+type tspBeadKey int
 
 // tspChips draws chips: badges of text and tone, with their tooltips.
 func (a *App) tspChips(c *ui.Context, k *colors, v any) {

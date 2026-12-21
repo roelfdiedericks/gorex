@@ -447,6 +447,14 @@ type App struct {
 	// their files at the lines they name (line_marks.go).
 	tspFlat     int
 	tspToolName string
+	// tspBeading tells that a running call's body is being drawn, whose
+	// helper call rows leave their beads in tspBeads for its line
+	// (tspRunLine).
+	tspBeading bool
+	tspBeads   []tspBead
+	// tspSyntaxes are code blocks' tokens, by language or file name and
+	// code (tspSyntax).
+	tspSyntaxes map[string][]tspToken
 	// tspPane is the pane whose surfaces are being drawn, over which
 	// their file links open; tspLinkClicked tells that a click in this
 	// frame opened a file link, which a head around it does not fold.

@@ -468,36 +468,27 @@ var tspShellDiscard = map[string]string{
 	"badge-discard-all": "\U000f0581",
 }
 
-// tokenColor is a segment's color by its semantic tokens, as omp's own
-// renderer picks it: from the program's syntax palette, else from the
-// terminal theme's colors, readable on the surface, as Tern colors code.
+// tokenColor is a segment's color by its semantic tokens: their class of
+// code's (syntaxColor).
 func (d *tspShellDraw) tokenColor(tokens []string) ui.Color {
-	ansi := &d.a.ansiPalette().Palette
-	bg := d.a.surfaceBg(d.k)
-	pick := func(name string, fallback ui.Color) ui.Color {
-		if col, ok := d.a.spanColor(d.k, name); ok {
-			return col
-		}
-		return legible(fallback, bg, d.k.text, 4.5)
-	}
 	has := func(names ...string) bool {
 		return slices.ContainsFunc(names, func(n string) bool { return slices.Contains(tokens, n) })
 	}
 	switch {
 	case has("comment"):
-		return pick("syntaxComment", d.k.textMuted)
+		return d.a.syntaxColor(d.k, "comment")
 	case has("kw"):
-		return pick("syntaxKeyword", ansi[4])
+		return d.a.syntaxColor(d.k, "kw")
 	case has("var", "secret"):
-		return pick("syntaxVariable", ansi[1])
+		return d.a.syntaxColor(d.k, "var")
 	case has("str", "path"):
-		return pick("syntaxString", ansi[2])
+		return d.a.syntaxColor(d.k, "str")
 	case has("num"):
-		return pick("syntaxNumber", ansi[5])
+		return d.a.syntaxColor(d.k, "num")
 	case has("op"):
-		return pick("syntaxOperator", d.k.textMuted)
+		return d.a.syntaxColor(d.k, "op")
 	case has("cmd", "fn"):
-		return pick("syntaxFunction", ansi[3])
+		return d.a.syntaxColor(d.k, "fn")
 	case has("chip", "badge"):
 		return d.k.busy
 	}

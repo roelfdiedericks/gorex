@@ -1180,6 +1180,10 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			el = a.tspRun(c, key, k, t, p, sf, n)
 			break
 		}
+		if role == "omp.run.status" {
+			el = a.tspRunStatus(c, key, k, t, p, sf, n)
+			break
+		}
 		if role == "omp.tray" {
 			if a.trayAt.tray == n && a.trayAt.dotted && trayQuiet(p, sf, n) {
 				return // its dots are in the status row
@@ -3058,7 +3062,7 @@ var tspIcons = map[string]string{
 	"layers": "layers", "brain": "brain", "laptop": "laptop", "monitor": "monitor", "tree": "folder-tree",
 	"list": "list-checks", "list-checks": "list-checks", "box": "puzzle", "puzzle": "puzzle", "plug": "plug",
 	"sparkle": "sparkles", "wrench": "wrench", "palette": "palette", "grid": "layout-grid", "columns": "columns-2",
-	"selection": "square-dot", "wand": "wand",
+	"selection": "square-dot", "wand": "wand", "pin": "pin",
 	// Tern's tool icons (tspToolIcon).
 	"code": "code", "file-plus": "file-plus", "file-text": "file-text", "file-pen": "file-pen", "send": "send",
 	"message-square": "message-square", "clipboard": "clipboard", "shield": "shield", "timer": "timer",
@@ -3083,29 +3087,64 @@ var tspIconAliases = map[string]string{
 	"thinking": "sparkle", "settings": "sliders", "appearance": "ink", "interaction": "keyboard", "memory": "brain",
 	"tools": "wand", "tasks": "list", "providers": "server", "plugins": "box", "advisor": "sparkle",
 	"git-branch": "branch",
+	// omp's symbols Tern takes for its own icons.
+	"computer": "monitor", "restart": "undo", "extension": "box", "action": "terminal",
+	"mcp": "plug", "extensionTool": "plug",
 }
 
-// tspIconSVG is GoRex's icon of the protocol's name: by its name, else by
-// the icon Tern takes the name for; nil when GoRex has none.
-func tspIconSVG(name string) *ui.SVG {
-	svg, ok := tspIcons[name]
-	if !ok {
-		svg, ok = tspIcons[tspIconAliases[name]]
+// tspIconName is the name of GoRex's icon for the protocol's name, as
+// Tern's finds it: the name, else the icon Tern takes it for, either by
+// the name's last segment for omp's theme symbols (icon.file, cmd.gear),
+// else for a tool's symbol (tool.webSearch) that tool's icon.
+func tspIconName(name string) string {
+	find := func(n string) (string, bool) {
+		if _, ok := tspIcons[n]; ok {
+			return n, true
+		}
+		alias, ok := tspIconAliases[n]
+		return alias, ok
 	}
+	if n, ok := find(name); ok {
+		return n
+	}
+	if n, ok := find(name[strings.LastIndexByte(name, '.')+1:]); ok {
+		return n
+	}
+	if tool, ok := strings.CutPrefix(name, "tool."); ok {
+		return tspToolIcon(snakeCase(tool))
+	}
+	return name
+}
+
+// snakeCase is a camel-case name in snake case: webSearch, web_search.
+func snakeCase(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if 'A' <= r && r <= 'Z' {
+			b.WriteByte('_')
+			r += 'a' - 'A'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// tspIconSVG is GoRex's icon of the protocol's name (tspIconName); nil
+// when GoRex has none.
+func tspIconSVG(name string) *ui.SVG {
+	svg, ok := tspIcons[tspIconName(name)]
 	if !ok {
 		return nil
 	}
 	return icon(svg)
 }
 
-// tspIcon draws an icon of the protocol's by name, those GoRex has: by
-// its name, else by the icon Tern takes the name for, else a glyph.
+// tspIcon draws an icon of the protocol's by name, those GoRex has
+// (tspIconName), else a glyph.
 func (a *App) tspIcon(c *ui.Context, k *colors, name string) ui.Element {
-	if svg := tspIconSVG(name); svg != nil {
-		return ui.Icon(c, svg).Size(13, 13).TextColor(k.textMuted).Shrink(0)
-	}
-	if alias, ok := tspIconAliases[name]; ok {
-		name = alias
+	name = tspIconName(name)
+	if svg, ok := tspIcons[name]; ok {
+		return ui.Icon(c, icon(svg)).Size(13, 13).TextColor(k.textMuted).Shrink(0)
 	}
 	glyph := map[string]string{
 		"close": "✕", "x-circle": "⊗", "warn": "⚠", "warning": "⚠", "error": "⊗", "info": "ⓘ", "help": "?",
@@ -3832,6 +3871,12 @@ func (a *App) tspCodeBlock(c *ui.Context, key *ui.Context, k *colors, p *Pane, s
 			}
 		}
 	}
+	// Colored by its language or its file's name, as Tern's: not a
+	// job's command, which is shell.
+	var toks []tspToken
+	if role, _ := n.Props["role"].(string); role != "omp.jobs.command" {
+		toks = a.tspSyntax(lang, path, shown)
+	}
 	// In a sheet, as Tern's: a faint fill under a hairline, roomier;
 	// a job's command without its language.
 	fill, edge, py, px := k.bgLow, k.cardBorder, float32(8), float32(10)
@@ -3862,7 +3907,28 @@ func (a *App) tspCodeBlock(c *ui.Context, key *ui.Context, k *colors, p *Pane, s
 			body = ui.Box(c).FillWidth().MinWidth(0).Padding(py, px)
 		}
 		body.Children(func() {
-			t := a.selectable(ui.Text(c, shown).Font(a.tspLook().mono).FontFeatures(a.tspLook().monoFeatures...).FontSize(a.tspCode(12)).TextColor(k.text))
+			var t ui.Element
+			if toks != nil {
+				// A color for each class, worked out once a block.
+				var inks map[string]ui.Color
+				mono, size := a.tspLook().mono, a.tspCode(12)
+				spans := make([]ui.Span, len(toks))
+				for i, tok := range toks {
+					ink, ok := inks[tok.class]
+					if !ok {
+						if inks == nil {
+							inks = map[string]ui.Color{}
+						}
+						ink = a.syntaxColor(k, tok.class)
+						inks[tok.class] = ink
+					}
+					spans[i] = ui.Span{Text: tok.text, Font: mono, Size: size, Color: ink}
+				}
+				t = ui.RichText(c, spans...)
+			} else {
+				t = ui.Text(c, shown).Font(a.tspLook().mono).FontSize(a.tspCode(12)).TextColor(k.text)
+			}
+			t = a.selectable(t.FontFeatures(a.tspLook().monoFeatures...))
 			if wrap {
 				t.MinWidth(0)
 			} else {
