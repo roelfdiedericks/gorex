@@ -8,13 +8,15 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
 // On Windows the browser socket is a named pipe, which is what node's and
 // bun's net.connect open for a path there: one per server directory, so
-// per user, refusing clients on other machines.
+// per user, refusing clients on other machines, and open to this user's
+// account only, as Tern's pipe is.
 
 // browserPipe is the pipe of the server of directory dir.
 func browserPipe(dir string) string {
@@ -26,18 +28,37 @@ func browserPipe(dir string) string {
 // pipeListener accepts a named pipe's clients, an instance each.
 type pipeListener struct {
 	path  string
+	sa    *windows.SecurityAttributes
 	quit  windows.Handle // set by Close
 	once  sync.Once
 	first bool
 }
 
 func listenBrowser(dir string) (browserListener, string, error) {
+	sa, err := userOnly()
+	if err != nil {
+		return nil, "", err
+	}
 	quit, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
 		return nil, "", err
 	}
-	l := &pipeListener{path: browserPipe(dir), quit: quit, first: true}
+	l := &pipeListener{path: browserPipe(dir), sa: sa, quit: quit, first: true}
 	return l, l.path, nil
+}
+
+// userOnly is the security of an object only this process's user may
+// open: full access for the user's account, for no one else.
+func userOnly() (*windows.SecurityAttributes, error) {
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, err
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;;GA;;;" + u.User.Sid.String() + ")")
+	if err != nil {
+		return nil, err
+	}
+	return &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}, nil
 }
 
 func (l *pipeListener) Accept() (io.ReadWriteCloser, error) {
@@ -53,7 +74,7 @@ func (l *pipeListener) Accept() (io.ReadWriteCloser, error) {
 	}
 	h, err := windows.CreateNamedPipe(name, mode,
 		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
-		windows.PIPE_UNLIMITED_INSTANCES, 64<<10, 64<<10, 0, nil)
+		windows.PIPE_UNLIMITED_INSTANCES, 64<<10, 64<<10, 0, l.sa)
 	if err != nil {
 		return nil, err
 	}

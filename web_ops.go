@@ -149,7 +149,7 @@ func (a *App) webOpen(client *rex.Client, call rex.BrowserCall) {
 		select {
 		case <-w.ready:
 		case <-time.After(webStartTimeout):
-			reply(rex.BrowserError("unresponsive", "the browser pane's page did not start"))
+			reply(rex.BrowserError("failed", "the browser pane's page did not start"))
 			return
 		}
 		if err := w.page.LoadURL(o.URL); err != nil {
@@ -171,7 +171,7 @@ func (w *webPane) op(name string, raw json.RawMessage, shown bool) (any, error) 
 	select {
 	case <-w.ready:
 	case <-time.After(webStartTimeout):
-		return nil, &webErr{"unresponsive", "the browser pane's page did not start"}
+		return nil, &webErr{"failed", "the browser pane's page did not start"}
 	}
 	if w.scripted != nil {
 		if v, err, ok := w.scriptedOp(name, raw, shown); ok {
