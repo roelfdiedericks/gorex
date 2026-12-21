@@ -1138,6 +1138,10 @@ func (a *App) tspRevealing(c *ui.Context, p *Pane, sf *rex.Surface, id string, h
 // tspNode draws a node and its children, and returns its element: none
 // for a node drawn elsewhere (an overlay) or not at all.
 func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) (el ui.Element) {
+	if a.tspTaken[n.ID] && !a.tspWorkDraw {
+		// A thought section of a reply that its run of work draws.
+		return
+	}
 	role, _ := n.Props["role"].(string)
 	// The status row seats a quiet tray's dots, empty as omp sends it.
 	dots := a.tspPinned && role == "omp.hud.activity" && a.trayDotsHere(p, sf)
@@ -2695,8 +2699,27 @@ func tspMeterFill(k *colors, n *rex.TSPNode) ui.Color {
 }
 
 func (a *App) tspChildren(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) {
+	if n.ID == "main" && !a.tspPinned && a.tspLook().foldWork {
+		// A transcript: the agent's work folds (tsp_fold.go).
+		s := a.workItems(p, sf, n)
+		was := a.tspTaken
+		a.tspTaken = s.taken
+		defer func() { a.tspTaken = was }()
+		if a.tspCull.on && len(s.items) >= tspCullMin {
+			a.tspCulledItems(c, k, t, p, sf, s.items)
+			return
+		}
+		for _, it := range s.items {
+			a.tspItem(c, k, t, p, sf, it)
+		}
+		return
+	}
 	if a.tspCull.on && !a.tspPinned && len(n.Children) >= tspCullMin {
-		a.tspCulledChildren(c, k, t, p, sf, n)
+		items := make([]tspItem, len(n.Children))
+		for i, ch := range n.Children {
+			items[i] = tspItem{node: ch, rev: ch.Rev}
+		}
+		a.tspCulledItems(c, k, t, p, sf, items)
 		return
 	}
 	for _, ch := range n.Children {
@@ -3223,6 +3246,9 @@ func (a *App) tspFold(p *Pane, sf *rex.Surface, n *rex.TSPNode) (head *rex.TSPNo
 		collapsed, _ = n.Props["collapsed"].(bool)
 		if v, ok := p.folds[fmt.Sprintf("%d/%s", sf.Image, n.ID)]; ok {
 			collapsed = v
+		} else if a.tspUnfold[n.ID] {
+			// A step of work the user opened shows what it folds.
+			collapsed = false
 		}
 	}
 	return head, body, collapsed

@@ -21,13 +21,15 @@ type tspStyle struct {
 	gap, dockW, msgW float32
 	// motion animates the working indicators.
 	motion bool
+	// foldWork folds the agent's work in transcripts (tsp_fold.go).
+	foldWork bool
 }
 
 // tspStyleOf returns the style of surfaces by s: the code's font, size
 // and ligatures the terminal's where the OMP settings leave them unset.
 func tspStyleOf(s *Settings) tspStyle {
 	o := &s.OMP
-	st := tspStyle{size: o.Size, lineHeight: o.LineHeight, dockW: o.DockWidth, motion: is(o.Motion), gap: 1}
+	st := tspStyle{size: o.Size, lineHeight: o.LineHeight, dockW: o.DockWidth, motion: is(o.Motion), foldWork: is(o.FoldWork), gap: 1}
 	st.msgSize = o.MessageSize
 	if st.msgSize <= 0 {
 		st.msgSize = tspMessageSize(o.Size)

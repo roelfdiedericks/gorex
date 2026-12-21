@@ -121,6 +121,11 @@ type Pane struct {
 	// codeMore are the code blocks of the pane's surfaces whose preview
 	// the user opened to show them whole, by surface image and node id.
 	codeMore map[string]bool
+	// workScans are how the main regions of the pane's surfaces read as
+	// runs of work, by surface image, and workFolds the runs and steps
+	// the user opened, by surface image and key (tsp_fold.go).
+	workScans map[uint32]*workScan
+	workFolds map[string]bool
 	// shellHover is the step under the pointer in each shell node of the
 	// pane's surfaces, by surface image and node id (tspShell).
 	shellHover map[string]string
@@ -489,6 +494,14 @@ type App struct {
 	// tspThoughtBody is how a thought's Markdown draws while one is
 	// being drawn (tspThought), nil else.
 	tspThoughtBody *tspThoughtLook
+	// tspTaken are the thought sections of the replies of the main
+	// region being drawn that its runs of work draw in their place;
+	// tspWorkDraw tells that a run is drawing a step's blocks, and
+	// tspUnfold the nodes of a step the user opened, which show what
+	// they fold (tsp_fold.go).
+	tspTaken    map[string]bool
+	tspWorkDraw bool
+	tspUnfold   map[string]bool
 	// tspUserBody tells that a prompt bubble's Markdown is being drawn
 	// (tspPrompt): Tern's 1.5 lines and 8 DIP between paragraphs.
 	tspUserBody bool

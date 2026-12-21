@@ -166,6 +166,9 @@ type OMP struct {
 	// Spacing is "compact", "normal" or "roomy": the room between blocks
 	// and in cards.
 	Spacing string `json:"spacing,omitempty" kind:"look" label:"Spacing" group:"Layout"`
+	// FoldWork folds the agent's work in a transcript as Tern does: its
+	// tool calls and thoughts as the lines of a run under one head.
+	FoldWork *bool `json:"foldWork,omitempty" kind:"look" label:"Fold work" group:"Transcript" note:"Tool calls and thoughts as one line each, under \"Worked for\""`
 	// Motion animates the working indicators: the label's shimmer, the
 	// star, the context meter's sweep.
 	Motion *bool `json:"motion,omitempty" kind:"pc" label:"Animate working indicators" group:"Motion"`
@@ -291,7 +294,7 @@ var builtin = Settings{
 		Cursor: "block", Blink: on, Trail: on, Scrollback: 10000, Images: 320, CompressScrollback: on, CopyOnSelect: notOnMac, OptionAsAlt: off, Bell: "mark", Identity: "ghostty", StatusNotify: on,
 		CtrlCCopies: onWindows, CtrlVPastes: onWindows, InsertKeys: on, RightClickPastes: onWindows,
 	},
-	OMP: OMP{TSP: on, Size: 13, LineHeight: 1.5, DockWidth: 800, MessageWidth: 960, Spacing: "normal", Motion: on,
+	OMP: OMP{TSP: on, Size: 13, LineHeight: 1.5, DockWidth: 800, MessageWidth: 960, Spacing: "normal", FoldWork: on, Motion: on,
 		FileClick: "popup", FileCtrlClick: "tab", FileLinks: on},
 	Browser: Browser{Omp: "gorex", LivePictures: 5},
 	Editor: Editor{

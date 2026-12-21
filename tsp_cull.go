@@ -201,16 +201,34 @@ func (cu *tspCulling) far(e *tspSizedNode) float32 {
 // tspResized tells the culling that the node id of sf changed its height
 // by the user's hand (an Expand, a Show more), which the program does not
 // see: the list's children over it are drawn whole and measured again,
-// as when the program changes them. Kept, their old measure would stand
-// for the node drawn as it is now, which draws it in one frame and space
-// in the next, on and on.
+// as when the program changes them, and so is the run of work a block
+// over it is in. Kept, their old measure would stand for the node drawn
+// as it is now, which draws it in one frame and space in the next, on
+// and on.
 func (a *App) tspResized(p *Pane, sf *rex.Surface, id string) {
-	p.mirror.Ancestors(sf, id, func(n *rex.TSPNode) { delete(p.tspSized, tspCullKey{sf.Image, n.ID}) })
+	work := p.workScans[sf.Image]
+	p.mirror.Ancestors(sf, id, func(n *rex.TSPNode) {
+		delete(p.tspSized, tspCullKey{sf.Image, n.ID})
+		if work != nil {
+			if key, ok := work.owner[n.ID]; ok {
+				delete(p.tspSized, tspCullKey{sf.Image, key})
+			}
+		}
+	})
 }
 
-// tspCulledChildren draws a long list's children: those measured as they
-// are, far from the view, as space of their height.
-func (a *App) tspCulledChildren(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) {
+// tspItem is what a list draws as one: a node, or a run of the agent's
+// work in its blocks' place (tsp_fold.go), named by its first block
+// (node). rev is the node's revision, or the run's.
+type tspItem struct {
+	node *rex.TSPNode
+	run  *workRun
+	rev  uint64
+}
+
+// tspCulledItems draws a long list's items: those measured as they are,
+// far from the view, as space of their height.
+func (a *App) tspCulledItems(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, items []tspItem) {
 	cu := &a.tspCull
 	if p.tspSized == nil {
 		p.tspSized = map[tspCullKey]*tspSizedNode{}
@@ -224,10 +242,27 @@ func (a *App) tspCulledChildren(c *ui.Context, k *colors, t *Tab, p *Pane, sf *r
 		}
 		return e
 	}
-	// measured tells that e is ch as it was measured, and fresh that the
+	// kept tells that it is drawn whatever its place: a hint waits for a
+	// node of it.
+	kept := func(it tspItem) bool {
+		if cu.keep[it.node.ID] {
+			return true
+		}
+		if it.run != nil && cu.keep != nil {
+			for _, s := range it.run.steps {
+				for _, n := range s.nodes {
+					if cu.keep[n.ID] {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	// measured tells that e is it as it was measured, and fresh that the
 	// measure is good for this width and style.
-	measured := func(e *tspSizedNode, ch *rex.TSPNode) bool {
-		return e.mnode == ch && e.mrev == ch.Rev && !e.focus && !cu.keep[ch.ID]
+	measured := func(e *tspSizedNode, it tspItem) bool {
+		return e.mnode == it.node && e.mrev == it.rev && !e.focus && !kept(it)
 	}
 	fresh := func(e *tspSizedNode) bool { return e.gen == a.tspGen && e.w == cu.w }
 	if cu.stable {
@@ -237,9 +272,9 @@ func (a *App) tspCulledChildren(c *ui.Context, k *colors, t *Tab, p *Pane, sf *r
 			dist float32
 		}
 		var all []stale
-		for _, ch := range n.Children {
-			if e := entry(ch); measured(e, ch) && !fresh(e) {
-				all = append(all, stale{ch, cu.far(e)})
+		for _, it := range items {
+			if e := entry(it.node); measured(e, it) && !fresh(e) {
+				all = append(all, stale{it.node, cu.far(e)})
 			}
 		}
 		slices.SortFunc(all, func(x, y stale) int {
@@ -264,10 +299,11 @@ func (a *App) tspCulledChildren(c *ui.Context, k *colors, t *Tab, p *Pane, sf *r
 			e.off = b.Y - cu.origin
 		}
 	}
-	for _, ch := range n.Children {
+	for _, it := range items {
+		ch := it.node
 		e := entry(ch)
 		e.seen = a.drawn
-		if measured(e, ch) && cu.far(e) > 0 {
+		if measured(e, it) && cu.far(e) > 0 {
 			switch {
 			case fresh(e):
 				space(e, ch)
@@ -278,15 +314,15 @@ func (a *App) tspCulledChildren(c *ui.Context, k *colors, t *Tab, p *Pane, sf *r
 				continue
 			}
 		}
-		if cu.settle && measured(e, ch) && !fresh(e) && cu.pick[ch] {
+		if cu.settle && measured(e, it) && !fresh(e) && cu.pick[ch] {
 			// Drawn to be measured: left until it is.
 			cu.stale++
 		}
 		if e.drawn != a.drawn {
 			e.pnode, e.prev, e.pdrawn = e.node, e.rev, e.drawn
-			e.node, e.rev, e.drawn = ch, ch.Rev, a.drawn
+			e.node, e.rev, e.drawn = ch, it.rev, a.drawn
 		}
-		el := a.tspNode(c, k, t, p, sf, ch)
+		el := a.tspItem(c, k, t, p, sf, it)
 		if !el.Valid() {
 			// Nothing drawn (hidden, blank, or drawn elsewhere, as an
 			// overlay): nothing to stand in for.
@@ -295,8 +331,8 @@ func (a *App) tspCulledChildren(c *ui.Context, k *colors, t *Tab, p *Pane, sf *r
 		}
 		e.focus = el.FocusWithin()
 		// Its bounds are the last frame's, which drew it as it is.
-		if b := el.Bounds(); b.H > 0 && e.pdrawn+1 == a.drawn && e.pnode == ch && e.prev == ch.Rev {
-			e.mnode, e.mrev, e.off, e.h, e.w, e.gen = ch, ch.Rev, b.Y-cu.origin, b.H, cu.w, a.tspGen
+		if b := el.Bounds(); b.H > 0 && e.pdrawn+1 == a.drawn && e.pnode == ch && e.prev == it.rev {
+			e.mnode, e.mrev, e.off, e.h, e.w, e.gen = ch, it.rev, b.Y-cu.origin, b.H, cu.w, a.tspGen
 		}
 	}
 }
