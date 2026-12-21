@@ -2075,8 +2075,12 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 	case "spinner":
 		sp := ui.Row(key).Gap(6).AlignItems(ui.Center)
 		style, _ := n.Props["style"].(string)
+		// Under Fold work a thought's spinner is a brain, as the run's
+		// thought lines are, breathing while the thought streams, as
+		// Tern's: to half and 0.88 of its size and back in 1.8s.
+		brain := role == "omp.thinking.spin" && a.tspLook().foldWork
 		frame := -1
-		if style == "starburst" {
+		if style == "starburst" && !brain {
 			// omp's working glyph, as Tern draws it: a star that
 			// turns through its points; still with less motion.
 			frame = 3
@@ -2085,7 +2089,19 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			}
 		}
 		sp.Children(func() {
-			if frame >= 0 {
+			switch {
+			case brain:
+				col := k.busy
+				if th, ok := a.spanColor(k, "thinkingMedium"); ok {
+					col = th
+				}
+				br := ui.Icon(c.Key("brain"), icon("brain")).Size(14, 14).TextColor(col).Shrink(0)
+				if a.tspMotion() && !sf.Closed {
+					f := float32(0.5 + 0.5*math.Cos(2*math.Pi*float64(time.Now().UnixMilli()%1800)/1800))
+					br.Opacity(0.5 + 0.5*f).Scale(0.88+0.12*f, 0.88+0.12*f)
+					c.After(60 * time.Millisecond)
+				}
+			case frame >= 0:
 				col := k.busy
 				if role == "omp.thinking.spin" {
 					// omp's thinking color, as Tern's.
@@ -2094,7 +2110,7 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 					}
 				}
 				ui.Text(c, tspStarburst[frame]).FontSize(a.tspText(15)).TextColor(col).Width(a.tspText(15)).Shrink(0)
-			} else {
+			default:
 				activityDot(c, k.busy, 8)
 			}
 			if l := n.Props["label"]; l != nil {
