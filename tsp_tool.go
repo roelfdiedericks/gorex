@@ -97,13 +97,17 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 					a.tspToolTarget(c, k, target, kind, false, false).Shrink(1).MinWidth(0)
 				}
 			}
+			badges, _ := n.Props["badges"].([]any)
+			if name == "eval" {
+				badges = a.tspLanguageLogos(c, k, badges)
+			}
 			ui.Box(c.Key("room")).Grow(1)
 			if meta, _ := n.Props["meta"].([]any); len(meta) > 0 {
 				for i, m := range meta {
 					a.tspRich(c.Key(fmt.Sprintf("meta%d", i)), k, m, 11.5, false).Font(a.tspLook().mono).TextColor(k.textFaint).Shrink(0)
 				}
 			}
-			a.tspChips(c, k, n.Props["badges"])
+			a.tspChips(c, k, badges)
 			if note := n.Props["note"]; note != nil {
 				a.tspRich(c, k, note, 12, false).TextColor(k.textMuted)
 			}
@@ -403,6 +407,32 @@ type tspBead struct {
 }
 
 type tspBeadKey int
+
+// tspEvalLogos are the logos an eval's language badges draw as, with the
+// languages' names, as Tern's.
+var tspEvalLogos = map[string][2]string{
+	"python": {"brand:python", "Python"},
+	"js":     {"brand:javascript", "JavaScript"},
+}
+
+// tspLanguageLogos draws an eval's language badges as their languages'
+// logos after its title, named in their tooltips, as Tern's, and returns
+// its other badges, which draw as chips.
+func (a *App) tspLanguageLogos(c *ui.Context, k *colors, badges []any) []any {
+	rest := badges[:0:0]
+	for i, b := range badges {
+		m, _ := b.(map[string]any)
+		text, _ := m["text"].(string)
+		logo, ok := tspEvalLogos[text]
+		if !ok {
+			rest = append(rest, b)
+			continue
+		}
+		ui.Icon(c.Key(fmt.Sprintf("lang%d", i)), icon(logo[0])).Size(14, 14).TextColor(k.textMuted).Shrink(0).
+			Tooltip(logo[1]).Label(logo[1])
+	}
+	return rest
+}
 
 // tspChips draws chips: badges of text and tone, with their tooltips.
 func (a *App) tspChips(c *ui.Context, k *colors, v any) {

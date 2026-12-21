@@ -19,6 +19,10 @@ func TestToolIconsAreShipped(t *testing.T) {
 			t.Errorf("%s: GoRex has no icon %q", name, ic)
 		}
 	}
+	// The languages' logos an eval's badges draw as (icon panics without).
+	for _, logo := range tspEvalLogos {
+		icon(logo[0])
+	}
 }
 
 // omp's theme symbols, as its eval's helper calls name their icons, find
