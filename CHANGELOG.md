@@ -4,6 +4,48 @@ Each release's version is its heading in this file. The `version` in
 `mygo.json` must match the top heading. Otherwise `make website` refuses
 to build. It also refuses to build a version that is already published.
 
+## 0.2.0
+
+- Scroll back while omp writes a long file, edits code or runs a
+  command. The lines you're reading stay in place as output arrives
+  below them. Scroll to the bottom to follow the work again.
+- Thoughts and tool calls fold under “Worked for”. Open a step to see
+  what omp did, or turn off Fold work in Settings to keep the steps
+  open. Pictures stay visible even when the calls that read them fold.
+  Click a picture and use the arrow keys to browse the gallery.
+- Review a plan in GoRex. Jump to a heading, select a passage to comment
+  on it, or double-click to edit where omp allows it. GoRex waits for
+  omp to receive your edits before it lets you approve the plan.
+- Read and Grep show line numbers, gaps and highlighted matches. Edits
+  can show the old and new code side by side, with changes highlighted
+  within a line. Copying code leaves the line numbers behind.
+- Open a file from a tool call, its folded summary or the heading above
+  a diff. In a multi-file edit each name opens its own file at the
+  change. A pending edit shows what's on disk, not the proposed text.
+  Ctrl+click (⌘+click on macOS) opens the file in an editor tab.
+- Follow agents and jobs on Work Tape. Zoom in on a step, open its
+  thread or return to the live end. In Jobs, switch between runs' logs,
+  select output to copy or follow the current run.
+- Explore JSON by opening individual objects and arrays. Menus, grouped
+  buttons and confirmation prompts now show the choices omp offers.
+- Pasting in the composer replaces the selected text, and omp handles
+  long pastes. Vim's selection and mode are visible. Command and file
+  completions leave the draft focused.
+- The model picker shows provider icons, model details and an effort
+  control. Settings, forms and host dialogs fit smaller windows and
+  phone screens, with actions in reach while you scroll.
+- In a file browser preview, Escape closes the popup without a click
+  inside it first. Left and Right move between files in the tree,
+  skipping folders.
+
+The Android preview is a separate download at https://gorex.goclaw.org.
+Install it over the previous preview to keep your hosts, settings and keys.
+
+On Windows an existing local session server keeps running after an
+update. If new omp controls are missing, finish your work before using
+Restart Session Server… in the command palette. Restarting the local
+server ends its sessions. Start omp again to pick up the new controls.
+
 ## 0.1.30
 
 - Browser panes on Android, macOS and Linux: omp opens its pages in a

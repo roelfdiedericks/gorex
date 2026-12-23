@@ -6,7 +6,7 @@
 <title>GoRex: a terminal with tabs, panes and sessions that keep running</title>
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
-<meta name="description" content="GoRex is a native terminal with tabs and split panes. Its sessions keep running after you quit the app, on this computer or on your servers over ssh. It speaks the Tern Surface Protocol, so the coding agent omp looks and works as it does in Tern.">
+<meta name="description" content="GoRex is a native terminal with persistent tabs and split panes, locally and over ssh. Review omp plans, compare code changes and follow agents on Work Tape.">
 <style>
   :root {
     --bg: #0f1115;
@@ -26,6 +26,8 @@
   main { max-width: 820px; margin: 0 auto; padding: 64px 24px 48px; }
   .brand { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
   .brand img { width: 64px; height: 64px; border-radius: 14px; }
+  .release { margin-left: auto; font-size: 0.9rem; text-decoration: none; border: 1px solid var(--border); border-radius: 18px; padding: 4px 12px; }
+  .release:hover { border-color: var(--accent); }
   h1 { font-size: 2.6rem; margin: 0; letter-spacing: -0.02em; }
   h2 { font-size: 1.15rem; margin: 40px 0 12px; }
   .tagline { color: var(--muted); font-size: 1.15rem; margin: 0 0 32px; }
@@ -44,12 +46,25 @@
     background: var(--accent); color: #0b0d11; text-decoration: none; font-weight: 600;
     border-radius: 8px; padding: 10px 18px;
   }
-  .platform .command { flex: 1 1 100%; background: #0b0d11; border-radius: 8px; padding: 12px 14px; overflow-x: auto; white-space: nowrap; }
+  .platform .command { flex: 1 1 100%; min-width: 0; background: #0b0d11; border-radius: 8px; padding: 12px 14px; overflow-x: auto; white-space: nowrap; }
+  .platform p, .platform .steps { min-width: 0; overflow-wrap: anywhere; }
   .platform .note { color: var(--muted); font-size: 0.9rem; margin: 0; }
   .platform .steps { flex: 1 1 100%; color: var(--muted); font-size: 0.9rem; }
   .platform .steps p, .platform .steps ol { margin: 0 0 8px; }
   .platform .steps ol { padding-left: 20px; }
+  .highlights { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px 32px; margin: 16px 0; }
+  .highlights h3 { font-size: 1rem; margin: 0 0 4px; }
+  .highlights p { font-size: 0.95rem; color: var(--muted); margin: 0; }
   .shot { width: 100%; border-radius: 10px; border: 1px solid var(--border); margin-top: 32px; }
+  @media (max-width: 600px) {
+    main { padding: 32px 16px; }
+    .brand { gap: 10px; }
+    .brand img { width: 44px; height: 44px; }
+    h1 { font-size: 2rem; }
+    .tabs button { flex: 1; font-size: 0.875rem; padding: 12px 3px; }
+    .platform { padding: 14px; }
+    .highlights { grid-template-columns: 1fr; gap: 14px; }
+  }
   ul.features { padding-left: 20px; margin: 0; }
   ul.features li { margin-bottom: 6px; }
   footer { color: var(--muted); font-size: 0.85rem; margin-top: 48px; border-top: 1px solid var(--border); padding-top: 16px; }
@@ -57,8 +72,11 @@
 </head>
 <body>
 <main>
-  <div class="brand"><img src="icon.png" alt=""><h1>GoRex</h1></div>
-  <p class="tagline">A terminal with tabs and split panes whose sessions keep running. Quit it, open it again, and everything is where you left it. Made for the coding agent <a href="https://omp.sh">omp</a>, which looks and works as it does in <a href="https://stencil.so/tern">Tern</a>.</p>
+  <div class="brand">
+    <img src="icon.png" alt=""><h1>GoRex</h1>
+    <a class="release" href="#whats-new">v0.2.0</a>
+  </div>
+  <p class="tagline">A terminal with tabs and split panes that keep running when you quit. Come back to your shells and <a href="https://omp.sh">omp</a> sessions right where you left them, on your computer or over ssh.</p>
 
   <div class="download">
     <div class="tabs" role="tablist">
@@ -70,14 +88,38 @@
     <div class="platform" id="platform"></div>
   </div>
 
-  <img class="shot" src="screenshot.png" alt="GoRex running omp, with the settings sheet open next to the transcript">
+  <section id="whats-new">
+    <h2>What's new in 0.2.0</h2>
+    <div class="highlights">
+      <div>
+        <h3>Read while omp writes</h3>
+        <p>Scroll back to check an earlier answer. Your place stays put while code, edits and command output stream in below. Scroll to the bottom to follow along again.</p>
+      </div>
+      <div>
+        <h3>Review a plan before you approve it</h3>
+        <p>Jump to a heading, select a passage to comment on it or double-click to edit. GoRex waits for omp to receive your changes before enabling approval.</p>
+      </div>
+      <div>
+        <h3>Go from a diff to the file</h3>
+        <p>Compare changes side by side. Click a name in a multi-file edit to open that file at the change, or jump from a search result to the matching line.</p>
+      </div>
+      <div>
+        <h3>Follow several agents at once</h3>
+        <p>Use Work Tape to see what ran in parallel. Zoom in on a step, open an agent's thread or switch between earlier logs and live output in Jobs.</p>
+      </div>
+    </div>
+    <a href="https://github.com/roelfdiedericks/gorex/releases/tag/v0.2.0">Full release notes and upgrade guidance</a>
+  </section>
+
+  <img class="shot" src="screenshot.png" width="928" height="658" style="height:auto" alt="GoRex running omp, with the settings sheet open next to the transcript">
 
   <h2>Made for omp</h2>
   <p>GoRex speaks the <a href="https://docs.stencil.so/tern/protocol/">Tern Surface Protocol</a> (TSP), as Tern does. Programs that speak it send a description of their screen instead of text, and GoRex draws it with native controls. <a href="https://omp.sh">omp</a> is the main one, and programs built with the <a href="https://github.com/stencil-hq/tern-sdk">Tern SDK</a> work too.</p>
   <ul class="features">
-    <li><strong>omp as in Tern</strong>: messages, tool calls, pickers, forms, settings, pictures, math and the composer are native controls. The composer floats at the bottom of the pane, and the status line has its charts and hover cards.</li>
-    <li><strong>Diagrams and pictures</strong>: Mermaid diagrams in omp's messages are drawn as diagrams. Click one to open it in a viewer with zoom and pan.</li>
-    <li><strong>Files are links</strong>: a file that omp names opens with a click in a popup over the pane. Ctrl+click (⌘+click on macOS) opens it in an editor tab.</li>
+    <li><strong>A shorter transcript</strong>: tool calls and thoughts fold under “Worked for”. Open any step for the details, or turn off Fold work in Settings.</li>
+    <li><strong>Interactive results</strong>: explore JSON one branch at a time, choose a model and its effort level, and answer forms without leaving the transcript.</li>
+    <li><strong>Diagrams and pictures</strong>: zoom and pan Mermaid diagrams. Pictures stay in a gallery when the work folds, with arrow keys to move between them.</li>
+    <li><strong>File links</strong>: click for a popup, or Ctrl+click (⌘+click on macOS) for an editor tab. For pending edits the popup shows the current file on disk.</li>
     <li><strong>On your servers too</strong>: omp running on a server draws natively in the GoRex window on your computer. You can paste a screenshot into its composer over ssh.</li>
     <li><strong>omp's pages, in GoRex or your Chrome</strong>: omp opens its pages in browser panes beside its tab, as in Tern, on Windows, macOS, Linux and Android. On Windows, macOS and Linux, it can open them in your own Chrome instead, with your logins, and each tab shows in GoRex as a pane with a live view you can click and type into.</li>
     <li><strong>On by default</strong>: turn it off in Settings › OMP Settings.</li>
@@ -89,13 +131,13 @@
     <li><strong>Sessions that stay</strong>: shells run in a separate session server. When you quit GoRex, they keep running, and every tab and pane comes back when you open it again.</li>
     <li><strong>Your servers too</strong>: <code>gorex ssh user@host</code> opens a window with sessions that run on that host. GoRex copies its server to the host over ssh and reconnects if the connection drops.</li>
     <li><strong>Tabs and split panes</strong>. Each pane's header shows its program, directory and status.</li>
-    <li><strong>An editor</strong> with a file tree, a list of your git changes, and a Markdown preview.</li>
+    <li><strong>An editor</strong> with a file tree, a list of your git changes and a Markdown preview. In a file browser preview, use Left and Right to browse files and Escape to close.</li>
     <li><strong>Built for coding agents</strong>: besides omp, it shows images (Kitty graphics), lets you paste images into programs that accept them, and shows what agents say they are doing.</li>
     <li><strong>Native</strong>: built with Go and Ghostty's terminal emulator. The Markdown and file previews use the system's web view.</li>
   </ul>
 
   <h2>Updates</h2>
-  <p>GoRex checks for a new version when it starts and once a day, and offers to install it. To check now, run Check for Updates… from the command
+  <p>On the desktop, GoRex checks for a new version when it starts and once a day, and offers to install it. To check now, run Check for Updates… from the command
   palette. The <a href="https://github.com/roelfdiedericks/gorex/blob/master/CHANGELOG.md">changelog</a> lists what changed in each version.</p>
 
   <footer>gorex.goclaw.org · <a href="https://github.com/roelfdiedericks/gorex">source</a></footer>
@@ -127,7 +169,7 @@
     android: {
       html: `<a class="button" href="download/GoRex-arm64.apk">Download for Android</a>
         <div class="steps">
-          <p>A preview, version <code class="version">0.1.30</code>, for phones with a 64-bit ARM processor and Android 8 or
+          <p>A preview, version <code class="version">0.2.0</code>, for phones with a 64-bit ARM processor and Android 8 or
           later. On a phone, GoRex connects to your servers over ssh: your sessions run there. It does not run shells on the phone.</p>
           <p>Android installs apps from outside Google Play only when you allow it:</p>
           <ol>
@@ -141,7 +183,7 @@
           GoRex makes a key for the phone, which you add to <code>~/.ssh/authorized_keys</code> on your servers (Settings ›
           Keys), or you can import a key you already have. When you first connect, it asks to show notifications: its
           notification keeps your connections open while you use other apps.</p>
-          <p>SHA-256: <code>5af8834875a8edf4c4efc3528710430a7505c2f0c47e70a19d8d07151c663223</code></p>
+          <p>SHA-256: <code>358230aa7fb3abfcf853ca601aae85713450953dfb9c642be9f8c1647afa8f29</code></p>
         </div>`
     }
   };
@@ -151,10 +193,11 @@
     tabs.forEach(tab => tab.setAttribute("aria-selected", String(tab.dataset.os === os)));
     body.innerHTML = platforms[os].html;
     if (!platforms[os].manifest) return; // the Android preview has no updates yet
+    const version = body.querySelector(".version");
     fetch("updates/" + platforms[os].manifest, { cache: "no-store" })
       .then(response => response.ok ? response.json() : Promise.reject())
-      .then(m => { body.querySelector(".version").textContent = m.version; })
-      .catch(() => { body.querySelector(".version").textContent = "not published yet"; });
+      .then(m => { version.textContent = m.version; })
+      .catch(() => { version.textContent = "version unavailable"; });
   }
   tabs.forEach(tab => tab.addEventListener("click", () => select(tab.dataset.os)));
   select(/Android/i.test(navigator.userAgent) ? "android" : /Windows/i.test(navigator.userAgent) ? "windows" : /Macintosh|Mac OS X/i.test(navigator.userAgent) ? "macos" : "linux");
