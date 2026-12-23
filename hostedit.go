@@ -40,7 +40,11 @@ type hostForm struct {
 
 // hostKinds are the ways a host can be reached, as the host dialog
 // offers them.
-var hostKinds = []string{"GoRex's server", "Plain ssh", "Serial port"}
+var hostKinds = []struct{ label, glyph string }{
+	{"GoRex server", "server"},
+	{"Plain SSH", "terminal"},
+	{"Serial port", "cable"},
+}
 
 const (
 	formServer = iota
@@ -94,7 +98,7 @@ func (a *App) closeHostForm() {
 func (a *App) saveHost(f *hostForm, connect bool) {
 	spec := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(f.target), "ssh "))
 	if spec == "" {
-		f.err = "Enter a destination: user@host, or a Host from ~/.ssh/config."
+		f.err = "Enter a destination, such as user@host or an alias from ~/.ssh/config."
 		return
 	}
 	r := f.orig
@@ -173,136 +177,179 @@ func (a *App) hostDialog(c *ui.Context, k *colors) {
 	if f.old != "" {
 		title = f.orig.title()
 	}
-	dialog(c, k, &open, 560, 0, func(box ui.Element) {
-		box.Padding(18, 20).Gap(12)
-		ui.Text(c, title).FontSize(14).FontWeight(700).TextColor(k.text)
-		row := func(label string, field func()) { formRow(c, k, label, field) }
-		input := func(v *string, placeholder string, focus bool) {
-			in := ui.TextInput(c, v).FillWidth().FontSize(13).Placeholder(placeholder)
-			if focus {
-				in.AutoFocus()
-			}
-			if in.Changed() {
-				f.err = ""
-			}
-			if in.Submitted() && !f.busy && f.kind != formSerial {
-				a.later(c, func() { a.saveHost(f, false) })
-			}
-		}
-		help := func(s string) { formHelp(c, k, s) }
-		row("Connect with", func() {
-			kinds := hostKinds
-			if !localSessions {
-				// A phone has no serial ports of its own.
-				kinds = kinds[:formSerial]
-			}
-			ui.Segmented(c, &f.kind, kinds...)
-		})
-		switch f.kind {
-		case formServer:
-			help("GoRex copies its server to the host. Sessions keep running when the connection drops, and GoRex shows the host's files and git.")
-		case formPlain:
-			if localSessions {
-				help("The host's tabs run ssh on this PC. Nothing is copied to the host, and a tab's session ends when its connection ends.")
-			} else {
-				help("The host's tabs run in GoRex's own ssh client. Nothing is copied to the host, and a tab's session ends when its connection ends or when Android closes GoRex.")
-			}
-		case formSerial:
-			help("A serial port on this PC, such as the console of a switch or router. Its single session stays open while GoRex is closed.")
-		}
+	head := dialogHeading{"monitor", title, c.Theme().Accent}
+	formDialog(c, k, &open, 616, head, func() {
+		hostMode(c, k, f)
 		if f.kind == formSerial {
-			a.serialFields(c, k, f, row, help)
+			a.serialFields(c, k, f)
 		} else {
 			f.stopPorts()
-			row("Name", func() { input(&f.label, "the name the host reports", false) })
-			row("Destination", func() { input(&f.target, "user@host, or a Host from ~/.ssh/config", f.old == "") })
-			if !ownKeys {
-				row("Identity file", func() { input(&f.identity, "ssh's default keys", false) })
-			} else {
-				// The key of GoRex's own the host logs in with, and its
-				// line for the host's authorized_keys.
-				var names []string
-				for _, key := range a.keyList {
-					names = append(names, keyLabel(key.Name))
-				}
-				choice := keyLabel(f.loginKey)
-				row("Key", func() {
-					if ui.Select(c, &choice, names).Grow(1).MinWidth(0).Changed() {
-						f.loginKey, f.keyCopied = "", false
-						if choice != keyLabel("") {
-							f.loginKey = choice
-						}
-					}
-				})
-				if pub := a.keyPublic(f.loginKey); pub != "" {
-					ui.Row(c).Gap(8).Padding(0, 0, 0, formIndent(c)).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, pub).Font(termFont.Family).FontSize(11.5).TextColor(k.textMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						label := "Copy"
-						if f.keyCopied {
-							label = "Copied"
-						}
-						if textButton(c, k, label).Clicked() {
-							a.services.WriteClipboard(pub)
-							f.keyCopied = true
-						}
-					})
-					help("Add this key to ~/.ssh/authorized_keys on the host to log in without a password. Make and manage keys in Settings, under Keys.")
-				} else {
-					help("There is no key named " + f.loginKey + ". Choose another.")
-				}
-			}
-			// A PuTTY key, which ssh can't read: in the agent, or to
-			// convert, which makes the converted file the identity.
-			id, key := strings.TrimSpace(f.identity), ""
-			switch {
-			case isPPK(id):
-				key = id
-			case id == "" && f.orig.PuttyKey != "":
-				key = f.orig.PuttyKey
-			}
-			if key != "" && (f.ppk == nil || f.ppk.path != key) {
-				f.ppk = a.newPPKForm(key)
-			}
-			if f.ppk != nil && (key == f.ppk.path || f.ppk.done != "" && id == f.ppk.done) {
-				a.ppkPanel(c, k, f.ppk, formIndent(c), func(out string) { f.identity = out })
-			}
-			row("More ssh options", func() { input(&f.options, "-p 2222 -o ProxyJump=bastion", false) })
-			row("Forward ssh agent", func() { ui.Switch(c, &f.agent) })
-			switch f.kind {
-			case formServer:
-				row("Server folder", func() { input(&f.serverDir, "~/.cache/gorex", false) })
-				help("The folder on the host where GoRex keeps its server. Programs must be able to run there, so it can't be on a noexec mount. If GoRex creates the folder, only your user can use it.")
-			case formPlain:
-				row("Command", func() { input(&f.command, "the login shell", false) })
-				if f.orig.Note != "" {
-					help("Switched to plain ssh because: " + f.orig.Note)
-				}
-			}
+			a.sshFields(c, k, f)
 		}
-		if f.err != "" {
-			ui.Text(c, f.err).FontSize(12).TextColor(ui.Hex("#ef4444")).LineHeight(1.35).Selectable()
+		formError(c, k, f.err)
+	}, func() {
+		if ui.Button(c, "Cancel").Clicked() {
+			a.later(c, a.closeHostForm)
 		}
-		dialogButtons(c, func() {
-			if textButton(c, k, "Cancel").Clicked() {
-				a.later(c, a.closeHostForm)
-			}
-			if f.busy {
-				return
-			}
-			save := a.saveHost
-			if f.kind == formSerial {
-				save = a.saveSerial
-			}
-			if textButton(c, k, "Save").Clicked() {
-				a.later(c, func() { save(f, false) })
-			}
-			if textButton(c, k, "Save and Connect").Clicked() {
-				a.later(c, func() { save(f, true) })
-			}
-		})
+		if f.busy {
+			dialogText(c, k, "Checking the destination…")
+			return
+		}
+		save := a.saveHost
+		if f.kind == formSerial {
+			save = a.saveSerial
+		}
+		if ui.Button(c, "Save").Clicked() {
+			a.later(c, func() { save(f, false) })
+		}
+		if ui.PrimaryButton(c, "Save and Connect").Clicked() {
+			a.later(c, func() { save(f, true) })
+		}
 	})
 	if !open {
 		// Escape, or a click beside the dialog.
 		a.later(c, a.closeHostForm)
 	}
+}
+
+func hostMode(c *ui.Context, k *colors, f *hostForm) {
+	kinds := hostKinds
+	if !localSessions {
+		kinds = kinds[:formSerial]
+	}
+	t := c.Theme()
+	compact := narrow(c)
+	ui.Column(c).Gap(8).Children(func() {
+		p := ui.SegmentedBase(c, &f.kind, len(kinds))
+		p.Track.Label("Connect with").Padding(3).Gap(3).Radius(11).Background(k.hover).Border(1, k.panelBorder).Children(func() {
+			for i, kind := range kinds {
+				tab := p.Segment(i).Label(kind.label).Row().MinWidth(0).MinHeight(34).Gap(7).Radius(8)
+				ink := k.textMuted
+				if i == f.kind {
+					ink = t.Accent.Mix(k.text, 0.25)
+					fill := k.cardFocused
+					if t.Dark {
+						ink = t.Accent.Mix(k.text, 0.55)
+						fill = t.Accent.Alpha(0.18)
+					}
+					tab.Background(fill).Border(1, t.Accent.Alpha(0.32)).Shadow(0, 1, 3, 0, k.shadowFocused)
+				} else if tab.Hovered() {
+					tab.Background(k.hover)
+				}
+				tab.Children(func() {
+					if !compact {
+						ui.Icon(c, icon(kind.glyph)).Size(15, 15).TextColor(ink).Shrink(0)
+					}
+					ui.Text(c, kind.label).FontSize(13).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0)
+				})
+			}
+		})
+		p.Track.FillEqually()
+		if p.Track.Changed() {
+			f.err = ""
+		}
+		var help string
+		switch f.kind {
+		case formServer:
+			help = "GoRex copies its server to the host for persistent sessions, file browsing and Git."
+		case formPlain:
+			help = "Each tab runs SSH on this PC. Nothing is installed on the host. Disconnecting ends the session."
+			if !localSessions {
+				help = "GoRex runs SSH in each tab. Nothing is installed on the host. Sessions end when you disconnect or Android closes GoRex."
+			}
+		case formSerial:
+			help = "Connect to a device on this PC. Its serial session stays open when you close GoRex."
+		}
+		dialogText(c, k, help).Padding(0, 4)
+	})
+}
+
+func (a *App) sshFields(c *ui.Context, k *colors, f *hostForm) {
+	input := func(label string, v *string, placeholder string) {
+		formRow(c, k, label, func() {
+			in := ui.TextInput(c, v).Label(label).FillWidth().FontSize(13).Radius(7).Placeholder(placeholder)
+			if v == &f.target && f.old == "" {
+				in.AutoFocus()
+			}
+			if in.Changed() {
+				f.err = ""
+			}
+			if in.Submitted() && !f.busy {
+				a.later(c, func() { a.saveHost(f, false) })
+			}
+		})
+	}
+	formGroup(c, k, "Connection", func() {
+		input("Name", &f.label, "Use the host's name")
+		input("Destination", &f.target, "user@host or an alias from ~/.ssh/config")
+		if f.kind == formServer {
+			input("Server folder", &f.serverDir, "~/.cache/gorex")
+			formHelp(c, k, "Choose a folder that allows programs to run. If GoRex creates it, only your account can use it.")
+		} else {
+			input("Command", &f.command, "Start the login shell")
+			if f.orig.Note != "" {
+				formHelp(c, k, "GoRex switched to plain SSH: "+f.orig.Note)
+			}
+		}
+	})
+	formGroup(c, k, "SSH options", func() {
+		if ownKeys {
+			a.hostKeyField(c, k, f)
+		} else {
+			input("Identity file", &f.identity, "Use the default SSH keys")
+		}
+		// Offer conversion for an imported PuTTY key until the user
+		// supplies an identity file of their own.
+		id, key := strings.TrimSpace(f.identity), ""
+		switch {
+		case isPPK(id):
+			key = id
+		case id == "" && f.orig.PuttyKey != "":
+			key = f.orig.PuttyKey
+		}
+		if key != "" && (f.ppk == nil || f.ppk.path != key) {
+			f.ppk = a.newPPKForm(key)
+		}
+		if f.ppk != nil && (key == f.ppk.path || f.ppk.done != "" && id == f.ppk.done) {
+			a.ppkPanel(c, k, f.ppk, formIndent(c), func(out string) { f.identity = out })
+		}
+		input("Extra options", &f.options, "-p 2222 -o ProxyJump=bastion")
+		formRow(c, k, "Forward SSH agent", func() { ui.Switch(c, &f.agent).Label("Forward SSH agent") })
+		if f.agent {
+			formHelp(c, k, "While connected, sessions on this host and its root user can use your SSH agent. Only forward it to a host you trust.")
+		}
+	})
+}
+
+func (a *App) hostKeyField(c *ui.Context, k *colors, f *hostForm) {
+	names := make([]string, 0, len(a.keyList))
+	for _, key := range a.keyList {
+		names = append(names, keyLabel(key.Name))
+	}
+	choice := keyLabel(f.loginKey)
+	formRow(c, k, "Key", func() {
+		if ui.Select(c, &choice, names).Label("Key").Grow(1).MinWidth(0).Changed() {
+			f.loginKey, f.keyCopied = "", false
+			if choice != keyLabel("") {
+				f.loginKey = choice
+			}
+		}
+	})
+	pub := a.keyPublic(f.loginKey)
+	if pub == "" {
+		formHelp(c, k, "There is no key named "+f.loginKey+". Choose another.")
+		return
+	}
+	ui.Row(c).Gap(8).Padding(0, 0, 0, formIndent(c)).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, pub).Font(termFont.Family).FontSize(12).TextColor(k.textMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		label := "Copy"
+		if f.keyCopied {
+			label = "Copied"
+		}
+		if ui.Button(c, label).Clicked() {
+			a.services.WriteClipboard(pub)
+			f.keyCopied = true
+		}
+	})
+	formHelp(c, k, "Add this key to ~/.ssh/authorized_keys on the host to log in without a password. Manage keys in Settings under Keys.")
 }

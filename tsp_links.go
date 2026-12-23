@@ -80,18 +80,57 @@ func (a *App) tspMenu(el ui.Element, n *rex.TSPNode, send func(act string)) {
 	if len(menu) == 0 {
 		return
 	}
-	el.ContextMenu(func(m *ui.Menu) {
-		for _, v := range menu {
-			act, _ := v.(string)
-			if act == "" {
+	// A drawn menu keeps Danger and disabled tooltips on Windows too.
+	// Parse only while open or handling a choice. Unlike a menu trigger,
+	// this offers just the supplied actions: no implicit Copy or toggles.
+	el.PopoverMenu(func(m *ui.Menu) {
+		rows, hideCopy := tspMenuItems(menu, 0)
+		for i := range rows {
+			r := &rows[i]
+			switch {
+			case r.separator:
+				m.Separator()
+			case r.header != "":
+				m.Item(r.header).Disabled(true)
+			case r.submenu || hideCopy && r.id == "copy":
 				continue
-			}
-			if m.Item(tspActLabel(act)).Chosen() {
-				a.tspLocal(n, act)
-				send(act)
+			default:
+				// A moving list can put another job at this position
+				// with the same label. Match the complete action ID.
+				item := m.Item(r.label).ID(r.id).Disabled(r.disabled).Tooltip(r.reason).Subtitle(r.detail)
+				if r.danger {
+					item.Danger()
+				}
+				if r.icon != "" {
+					tspContextIcon(item, r.icon)
+				}
+				if item.Chosen() {
+					a.tspLocal(n, r.id)
+					send(r.id)
+				}
 			}
 		}
 	})
+}
+
+// Key the rasterizations by the built-in SVG, not arbitrary wire names.
+var tspContextIcons = make(map[*ui.SVG]*mygo.MenuIcon)
+
+func tspContextIcon(item *ui.MenuItem, name string) {
+	svg := tspIconSVG(name)
+	if svg == nil {
+		return
+	}
+	ic := tspContextIcons[svg]
+	if ic == nil {
+		var err error
+		ic, err = mygo.NewMenuIconSVG(svg, true)
+		if err != nil {
+			return
+		}
+		tspContextIcons[svg] = ic
+	}
+	item.Icon(ic)
 }
 
 // tspActLabel names an action in a menu: its words, the first capitalized
@@ -125,33 +164,24 @@ func (a *App) tspLinkMenu(el ui.Element, href string) {
 // click on it opens its link, when one of its spans has one, and its
 // context menu opens or copies the link. A file's link opens as a click
 // on a file does, underlined while hovered.
-func (a *App) tspCutText(c *ui.Context, spans []ui.Span, hrefs []string, truncate string) ui.Element {
+func (a *App) tspCutText(c *ui.Context, k *colors, p *Pane, spans []ui.Span, hrefs []string, truncate string, f tspToolFile) ui.Element {
 	w, h := c.MeasureText(0, spans...)
 	box := ui.Box(c).Width(w).Height(h).Shrink(1).MinWidth(0)
 	link := ""
 	if i := slices.IndexFunc(hrefs, a.tspOpenable); i >= 0 {
 		link = hrefs[i]
 	}
-	if file := a.tspFileLink(link); file != "" {
+	if f.path != "" {
+		spans[f.span].Color, spans[f.span].Underline = k.busy, box.Hovered()
+		box.Label(f.label)
+		a.fileLink(box, p, f.path, f.marks)
+	} else if file := a.tspFileLink(link); file != "" {
 		if box.Hovered() {
-			spans = slices.Clone(spans)
 			for i := range spans {
 				spans[i].Underline = spans[i].Underline || hrefs[i] == link
 			}
 		}
-		// A row of a tool's files names the lines after the file's name
-		// (design.md:626-632): a click opens the file at them.
-		tool := a.tspToolName
-		marks := func() *lineMarks {
-			var row strings.Builder
-			for _, sp := range spans {
-				row.WriteString(sp.Text)
-			}
-			return textLineMarks(row.String(), file, tool)
-		}
-		if a.fileLink(box, a.tspPane, file, marks) {
-			a.tspLinkClicked = true
-		}
+		a.fileLink(box, p, file, func() *lineMarks { return hrefLineMarks(link) })
 	} else if link != "" {
 		box.Cursor(ui.CursorPointer)
 		if box.Clicked() {

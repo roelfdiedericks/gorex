@@ -26,6 +26,9 @@ const (
 )
 
 func (a *App) view(c *ui.Context) {
+	if tspLayoutLog != nil && !c.Now().Equal(a.drawnAt) {
+		a.tspFrameStart = time.Now()
+	}
 	a.services = c.Services()
 	a.runPosted()
 	// The scroll bars the settings ask for, in everything that scrolls:
@@ -50,6 +53,9 @@ func (a *App) view(c *ui.Context) {
 	a.gainedFocus = focused && !a.focusedWin
 	a.focusedWin = focused
 	a.dragGone(c)
+	if v := a.tspZoom; v != nil && v.pane.closed {
+		a.tspZoom = nil
+	}
 	a.frame++
 	if now := c.Now(); !now.Equal(a.drawnAt) {
 		a.drawn, a.drawnAt = a.drawn+1, now
@@ -608,28 +614,29 @@ func (a *App) paneCard(c *ui.Context, k *colors, t *Tab, p *Pane) ui.Element {
 					a.claimSize(p)
 				}
 				p.drawn = a.frame
-				live := 0
-				for i := range p.surfaces {
+				// A close and open can arrive together, leaving the same
+				// count and wire ID but a different root. Give that program
+				// the keys until its field mounts; ordinary frames leave a
+				// user's click or selection alone.
+				var front *rex.TSPNode
+				for i := len(p.surfaces) - 1; i >= 0; i-- {
 					if !p.surfaces[i].Closed {
-						live++
+						front = p.surfaces[i].Root
+						break
 					}
 				}
-				// A surface draws over the terminal while the program
-				// shows it. As one appears, the terminal takes the
-				// focus, so that keys reach the program (its composer,
-				// once it has a dock); after that the focus goes where
-				// the user clicks, as selecting text in a surface takes
-				// it (tsp_view.go).
-				if live > p.surfacesLive && t.Focus == p && a.tab() == t {
-					tv.Focus()
+				if front != p.frontSurface {
+					p.frontSurface, p.termHeld = front, false
+					if front != nil && t.Focus == p && a.tab() == t {
+						tv.Focus()
+					}
 				}
-				p.surfacesLive = live
 				if len(p.surfaces) == 0 {
 					return
 				}
 				a.surfaces(c, k, t, p)
 			})
-			if p.tspDockLive() {
+			if p.tspTapeModal == nil && p.tspDockLive() {
 				// The page keys scroll the transcript wherever the focus
 				// is in the pane; Home and End too but in a field, whose
 				// caret they move.
@@ -851,8 +858,7 @@ func activityDot(c *ui.Context, col ui.Color, size float32) ui.Element {
 func banner(c *ui.Context, k *colors, text string, dot ui.Color, dismiss func(), action string, run func()) {
 	ui.Overlay(c, func() {
 		ui.Row(c).Absolute().Bottom(18).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
-			ui.Row(c).Gap(10).Padding(8, 10, 8, 14).Radius(12).Background(k.panel).Border(1, k.panelBorder).
-				Shadow(0, 8, 24, 0, k.shadowFocused).AlignItems(ui.Center).Children(func() {
+			floatingPanel(c, k, ui.Row(c), true).Gap(10).Padding(8, 10, 8, 14).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(8, 8).Radius(4).Background(dot)
 				ui.Text(c, text).FontSize(12.5).TextColor(k.text).MaxWidth(520)
 				if action != "" && textButton(c, k, action).Clicked() {
@@ -876,9 +882,10 @@ func (a *App) toasts(c *ui.Context, k *colors) {
 		viewport.Padding(0, 0, 18, 0).AlignItems(ui.Center).Justify(ui.End).Gap(8)
 		for _, t := range toasts {
 			toast := ui.ToastBase(c, t)
-			toast.Root.Row().Gap(10).Padding(8, 14).Radius(12).Background(k.panel).Border(1, k.panelBorder).
-				Shadow(0, 8, 24, 0, k.shadowFocused).AlignItems(ui.Center).
-				Transition(ui.ElementTransition{Enter: &ui.Motion{Y: 8}, Exit: &ui.Motion{}})
+			floatingPanel(c, k, toast.Root, true).Row().Gap(10).Padding(8, 14).AlignItems(ui.Center)
+			if !c.Preferences().ReduceMotion {
+				toast.Root.Transition(ui.ElementTransition{Enter: &ui.Motion{Y: 8}, Exit: &ui.Motion{}})
+			}
 			toast.Root.Children(func() {
 				dot := k.busy
 				switch t.Type {
@@ -916,9 +923,10 @@ func (a *App) toasts(c *ui.Context, k *colors) {
 
 // pasteStatus tells how a paste to a program that reads it itself goes,
 // in one toast per pane, which changes as it goes and leaves once it is
-// sent. An image says so; text (as omp takes a large paste, or a path
-// GoRex pastes) is a paste.
+// sent. An image says so; text (a composer paste or an uploaded path)
+// is a paste.
 func (a *App) pasteStatus(p *Pane, status terminal.PasteStatus, sent, total int) {
+	a.tspPasteStatus(p, status)
 	id := fmt.Sprintf("paste/%d", p.ID)
 	host := a.hostName()
 	size := func(n int) string {
@@ -1018,41 +1026,54 @@ func (a *App) connectionLog(c *ui.Context, k *colors) {
 		}
 		a.logShown = len(lines)
 	}
-	dialog(c, k, &a.logOpen, 720, 440, func(ui.Element) {
-		ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder).Shrink(0).Children(func() {
-			ui.Text(c, "Connection Log").FontSize(14).FontWeight(700).TextColor(k.text).Grow(1)
-			dot, state := k.busy, "connected"
-			switch {
-			case a.connDown:
-				dot, state = ui.Hex("#ef4444"), "not connected"
-			case a.client == nil, a.status != "":
-				dot, state = k.attention, "connecting…"
-			}
-			ui.Box(c).Size(7, 7).Radius(4).Background(dot)
-			ui.Text(c, a.bind.label()+" · "+state).FontSize(12.5).TextColor(k.textFaint)
-			if textButton(c, k, "Copy").Clicked() {
-				a.copyLink(strings.Join(lines, "\n"))
-			}
-			if textButton(c, k, "Clear").Clicked() {
-				a.connLogMu.Lock()
-				a.connLog = nil
-				a.connLogMu.Unlock()
-			}
-			if iconButton(c, k, "x", "Close", 24, 14).Clicked() {
+	dialog(c, k, &a.logOpen, 720, 440, func(panel ui.Element) {
+		panel.Label("Connection Log")
+		ui.Row(c).Padding(14, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder).Shrink(0).Children(func() {
+			dialogMark(c, "activity", c.Theme().Accent)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Text(c, "Connection Log").FontSize(18).FontWeight(650).TextColor(k.text)
+				dot, state := k.busy, "Connected"
+				switch {
+				case a.connDown:
+					dot, state = c.Theme().Danger, "Not connected"
+				case a.client == nil, a.status != "":
+					dot, state = k.attention, "Connecting…"
+				}
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
+					dialogText(c, k, state+" ·").FontSize(12).Shrink(0)
+					dialogText(c, k, a.bind.label()).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0)
+				})
+			})
+			if iconButton(c, k, "x", "Close", 28, 15).Focusable().Clicked() {
 				a.logOpen = false
 			}
 		})
-		ui.Scroll(c).Grow(1).MinHeight(0).Padding(10, 16).TrackScroll(&a.logScroll).Children(func() {
+		ui.Scroll(c).Grow(1).MinHeight(0).Padding(14, 18).Background(k.text.Alpha(0.025)).TrackScroll(&a.logScroll).Children(func() {
 			if len(lines) == 0 {
-				ui.Text(c, "Nothing yet.").FontSize(12.5).TextColor(k.textFaint)
+				dialogText(c, k, "Connection messages will appear here.")
 			}
 			// One selection over all the lines, which Copy joins with
 			// newlines.
 			ui.Column(c).FillWidth().Selectable().Children(func() {
 				for i, l := range lines {
-					ui.Text(c.Key(i), l).Font(termFont.Family).FontSize(12).TextColor(k.text).LineHeight(1.5)
+					ui.Text(c.Key(i), l).Font(termFont.Family).FontSize(12.5).TextColor(k.text).LineHeight(1.5)
 				}
 			})
+		})
+		ui.Row(c).Gap(8).Padding(12, 16).BorderWidth(1, 0, 0, 0).BorderColor(k.panelBorder).Shrink(0).Children(func() {
+			if destructiveButton(c, "Clear").Disabled(len(lines) == 0).Clicked() {
+				a.connLogMu.Lock()
+				a.connLog = nil
+				a.connLogMu.Unlock()
+			}
+			ui.Spacer(c)
+			if ui.Button(c, "Copy").Disabled(len(lines) == 0).Clicked() {
+				a.copyLink(strings.Join(lines, "\n"))
+			}
+			if ui.PrimaryButton(c, "Done").Clicked() {
+				a.logOpen = false
+			}
 		})
 	})
 }

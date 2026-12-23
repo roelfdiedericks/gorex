@@ -104,6 +104,7 @@ func (a *App) tspMedia(c *ui.Context, key *ui.Context, k *colors, p *Pane, n *re
 		return a.mediaCard(c, key, k, p, file, kind, mediaLabel(file, kind)+at+" · too many pictures on screen", true, false)
 	}
 	if !f.loaded {
+		a.tspCull.pending++
 		box := ui.Row(key).Gap(8).Padding(6, 12).Radius(6).Background(k.hover).AlignItems(ui.Center).AlignSelf(ui.Start)
 		box.Children(func() {
 			ui.Text(c, mediaGlyph(kind)).Font(symbolsFont).FontSize(a.tspText(15)).TextColor(k.textMuted)

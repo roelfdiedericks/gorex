@@ -14,19 +14,27 @@ import (
 // tspTabs draws a tab strip: its tabs over a hairline, the active one
 // underlined in the accent. The active tab is the program's: a click
 // sends select with the tab's id, and the strip changes when the
-// program says so. In a row (inRow) it takes its tabs' width, beside
-// what else the row holds, as Tern's; else the width it is given.
+// program says so. The tabs keep their intrinsic widths; their viewport
+// shrinks beside the other controls of a row.
 func (a *App) tspTabs(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *rex.Surface, n *rex.TSPNode, inRow bool) ui.Element {
 	items, _ := n.Props["items"].([]any)
 	active, _ := n.Props["active"].(string)
-	strip := ui.Column(key)
+	strip := ui.Column(key).MinWidth(0)
 	if inRow {
-		strip.Shrink(0)
+		strip.Grow(1).Shrink(1)
 	} else {
 		strip.FillWidth()
 	}
 	strip.Children(func() {
-		row := ui.Row(c).FillWidth().Clip().Unselectable()
+		row := ui.ScrollHorizontal(c).FillWidth().Scrollbars(false).Unselectable().Role(ui.RoleTabList)
+		// A narrower pane can clip the active tab even without a new
+		// selection. Reveal it once, then leave manual scrolling alone.
+		width := ui.Local(row, "width", func() float32 { return 0 })
+		narrower := false
+		if width != nil {
+			w := row.Bounds().W
+			narrower, *width = w < *width, w
+		}
 		row.Children(func() {
 			for i, it := range items {
 				it, _ := it.(map[string]any)
@@ -35,11 +43,16 @@ func (a *App) tspTabs(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *re
 					continue
 				}
 				on := id == active
-				tab := ui.Column(c.Key(fmt.Sprintf("tab-%d-%s", i, id))).Shrink(0)
+				tab := ui.Column(c.Key(fmt.Sprintf("tab-%d-%s", i, id))).Shrink(0).Cursor(ui.CursorPointer).
+					Role(ui.RoleTab).AccessSelected(on).Label(workText(it["label"]))
+				tspReveal(tab, on)
+				if on && narrower {
+					tab.ScrollIntoView()
+				}
 				tab.Children(func() {
 					l := ui.Box(c).Padding(4, 10, 3, 10)
 					l.Children(func() {
-						t := a.tspRich(c, k, it["label"], 12, false)
+						t := a.tspRich(c, k, it["label"], 12, false).NoWrap()
 						if !on {
 							t.TextColor(k.textMuted)
 						}
@@ -55,7 +68,7 @@ func (a *App) tspTabs(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *re
 					}
 				})
 				if tab.Clicked() && !sf.Closed && !sf.NoListen {
-					a.tspSend(p, map[string]any{"ev": "select", "sf": sf.ID, "id": n.ID, "item": id})
+					a.tspDispatch(p, sf, n, map[string]any{"ev": "select", "item": id})
 				}
 			}
 		})
@@ -177,7 +190,7 @@ func (a *App) tspShimmer(c *ui.Context, key *ui.Context, k *colors, sf *rex.Surf
 	}
 	kitt, _ := n.Props["mode"].(string)
 	const period, steps, lag = 2250.0, 7, 45.0
-	now := float64(time.Now().UnixMilli())
+	now := float64(c.Now().UnixMilli())
 	var out []ui.Span
 	i := 0
 	for _, sp := range spans {
@@ -212,15 +225,7 @@ func (a *App) tspShimmer(c *ui.Context, key *ui.Context, k *colors, sf *rex.Surf
 			i++
 		}
 	}
-	if !a.shimmerDue {
-		// The band moves a character every 45ms: two characters a
-		// redraw keeps it sweeping without redrawing at that rate.
-		a.shimmerDue = true
-		time.AfterFunc(90*time.Millisecond, func() {
-			a.shimmerDue = false
-			c.Invalidate()
-		})
-	}
+	c.After(90 * time.Millisecond)
 	return ui.RichText(key, out...).Tooltip(shimmerText(spans))
 }
 

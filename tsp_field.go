@@ -26,41 +26,30 @@ import (
 // mode the program asked for (Terminal.SendKey; tspChord): Ctrl+C copies
 // a selection only, as the terminal's does, and Alt chords are the
 // program's.
-// A paste of text goes into the field, but a large one (tspLargePaste) in
-// omp's composer goes to omp, as Tern's does; a paste without text (an
-// image) goes to the program through the terminal, as a paste into the
-// terminal would, which programs take as an attachment.
-
-// tspLargePaste reports whether a pasted text is large as omp counts it:
-// more than 10 lines or more than 1000 characters (UTF-16 units, as its
-// JavaScript has them). omp makes such a paste a chip, or asks how to
-// attach it, rather than typing it into the draft.
-func tspLargePaste(text string) bool {
-	if strings.Count(text, "\n") >= 10 {
-		return true
-	}
-	n := 0
-	for _, r := range text {
-		n += utf16.RuneLen(r)
-		if n > 1000 {
-			return true
-		}
-	}
-	return false
-}
+// In a modal editor the program takes the typing too. A paste into
+// omp's composer always goes through the terminal: only omp decides
+// whether to insert, protect or collapse it.
 
 // tspField is what the window keeps of a program's field: its text, which
 // the widget edits; what the program last said of it (said); the texts
 // the field sent it that it has not echoed yet, oldest first (sent);
-// and the caret as of the last frame, and whether text was selected.
+// and both ends of the local selection in widget runes.
 type tspField struct {
-	text       string
-	said       string
-	saidAt     int // UTF-16 units, as the program counts
-	sent       []tspSent
-	caretRunes int
-	selected   bool
-	press      *tspPress
+	node        *rex.TSPNode // the picker itself for its synthetic query
+	stream      *rex.Stream
+	text        string
+	said        string
+	saidAt      int // UTF-16 units, as the program counts
+	anchor      int // -1 when the program supplies no anchor
+	mode        string
+	version     uint64 // changes not predicted by local edits
+	sent        []tspSent
+	anchorRunes int
+	caretRunes  int
+	place       bool
+	failed      bool
+	press       *tspPress
+	input       *tspModeInput
 }
 
 // tspPress is an Enter waiting for the program to have the field's text,
@@ -68,6 +57,7 @@ type tspField struct {
 // action its click sends, and when to give up and send the text instead.
 type tspPress struct {
 	id, act string
+	node    *rex.TSPNode
 	until   time.Time
 }
 
@@ -91,20 +81,49 @@ const tspMaxSent = 32
 // the program's own (a slash command, a history recall, a send, another
 // window's typing), which the field takes, over what it was waiting for.
 // It reports whether the caret is to go where the program put it.
-func (f *tspField) hear(text string, at int) bool {
-	if text == f.said && at == f.saidAt {
+func (f *tspField) hear(text string, at, anchor int, mode string) bool {
+	selection := f.mode != mode || f.anchor != anchor
+	if !selection && text == f.said && at == f.saidAt {
 		return false
 	}
-	f.said, f.saidAt = text, at
-	for i, s := range f.sent {
-		if s.text == text {
-			f.sent = f.sent[i+1:]
+	f.said, f.saidAt, f.anchor, f.mode = text, at, anchor, mode
+	if !selection {
+		if f.failed {
+			// A late reply to an interrupted write must not erase the
+			// retained draft. Track the real base for the next edit.
+			f.failed = text != f.text
 			return false
 		}
+		for i, s := range f.sent {
+			if s.text == text && s.at == at {
+				clear(f.sent[:i+1])
+				f.sent = f.sent[i+1:]
+				return false
+			}
+		}
 	}
-	f.sent = f.sent[:0]
-	f.text = text
+	f.sent, f.press, f.input = nil, nil, nil
+	f.version++
+	f.text, f.failed = text, false
 	return true
+}
+
+// Offsets inside a surrogate pair round down, just as in Tern.
+func tspFieldRunes(text string, at int) int {
+	return utf8.RuneCountInString(text[:ui.UTF16ByteOffset(text, at)])
+}
+
+func (f *tspField) modal() bool {
+	return f.mode != "" && !strings.EqualFold(f.mode, "insert")
+}
+
+func (f *tspField) programSelection() (anchor, caret int) {
+	caret = tspFieldRunes(f.text, f.saidAt)
+	anchor = caret
+	if f.anchor >= 0 {
+		anchor = tspFieldRunes(f.text, f.anchor)
+	}
+	return
 }
 
 // base is the text and caret the program has as the field's next edit
@@ -128,21 +147,54 @@ func (f *tspField) send(text string, at int) {
 // input (one), as a native field.
 func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode, area bool) ui.Element {
 	id := n.ID
-	fieldKey := strconvImage(sf.Image) + ":" + id
+	fieldKey := tspViewKey{sf.ID, sf.Image, id}
+	owner := n
+	// A picker builds a fresh query node on each draw. Its input lives
+	// as long as the real picker, not as long as that projection.
+	if !area {
+		if parent, ok := strings.CutSuffix(id, "#query"); ok && p.mirror.Node(sf.ID, sf.Image, id) != n {
+			if picker := p.mirror.Node(sf.ID, sf.Image, parent); picker != nil && picker.Kind == "picker" {
+				owner = picker
+			}
+		}
+	}
 	if p.fields == nil {
-		p.fields = map[string]*tspField{}
+		p.fields = make(map[tspViewKey]*tspField)
 	}
 	f := p.fields[fieldKey]
-	if f == nil {
-		f = &tspField{}
+	if f == nil || f.node != owner {
+		f = &tspField{node: owner, stream: p.stream, anchor: -1}
 		p.fields[fieldKey] = f
 	}
+	key = key.Key(f)
 	text, _ := n.Props["text"].(string)
-	cursor := utf16Len(text)
+	var cursor int
 	if v, ok := n.Props["cursor"].(float64); ok {
 		cursor = int(v)
+	} else {
+		cursor = utf16Len(text)
 	}
-	placeCaret := f.hear(text, cursor)
+	anchor := -1
+	if v, ok := n.Props["anchor"].(float64); ok {
+		anchor = max(0, int(v))
+	}
+	mode, _ := n.Props["mode"].(string)
+	placeCaret := f.hear(text, cursor, anchor, mode)
+	version := f.version
+	composer := a.tspFieldBare && area
+	term := p.term
+	target := tspViewKey{sf.ID, sf.Image, owner.ID}
+	live := func() bool {
+		return p.term == term && term != nil && !closed(term.Done()) && p.fields[fieldKey] == f && p.stream == f.stream &&
+			p.tspLive(target, owner) && !sf.Closed && !sf.NoListen && owner.Props["hidden"] != true &&
+			owner.Props["readonly"] != true && (owner == n || owner.Props["query"] != nil && owner.Props["confirm"] == nil)
+	}
+	pasteTarget := func() bool {
+		return live() && f.version == version && (!composer || !p.tspSheetOpen() && (t == nil || a.tab() == t && t.Focus == p))
+	}
+	confirm := func(mods ui.Modifiers, key ui.Key) bool {
+		return p.tspTapeModal != nil || p.tspConfirms != nil && a.tspConfirmKey(p, mods, key)
+	}
 	// A placeholder in spans (omp's session title, quoted in italics) is
 	// painted on the empty field: Placeholder takes plain text.
 	placeholder, _ := n.Props["placeholder"].(string)
@@ -164,21 +216,23 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 			richPlaceholder = append(richPlaceholder, sp)
 		}
 	}
-	readonly, _ := n.Props["readonly"].(bool)
+	blocked := confirm(0, ui.KeyUnknown)
 	sendable, _ := n.Props["sendable"].(bool)
-	stream := p.stream
 	send := func(ev map[string]any) {
-		ev["sf"], ev["id"] = sf.ID, id
-		go stream.TSPEvent(ev)
+		a.tspDispatch(p, sf, owner, ev)
 	}
 	press := func(pr *tspPress) {
-		go stream.TSPEvent(map[string]any{"ev": "action", "sf": sf.ID, "id": pr.id, "act": pr.act})
+		if p.mirror.Node(sf.ID, sf.Image, pr.id) == pr.node {
+			a.tspDispatch(p, sf, pr.node, map[string]any{"ev": "action", "act": pr.act})
+		}
 	}
 	// An Enter waiting for the program to catch up presses the send button
 	// once it has, or sends the text when it never does.
 	if pr := f.press; pr != nil {
 		switch {
-		case f.said == f.text:
+		case !live() || f.modal() || blocked || p.tspPaste != nil && !p.tspPaste.handed:
+			f.press = nil
+		case f.said == f.text && len(f.sent) == 0:
 			f.press = nil
 			press(pr)
 		case time.Now().After(pr.until):
@@ -198,12 +252,13 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 	}
 	// The composer's text is the messages' size; other fields' the text's.
 	size := a.tspText(13)
-	if a.tspFieldBare {
+	if composer {
 		size = a.tspMsg(14)
 	}
-	el.FillWidth().FontSize(size).TextColor(k.text).Placeholder(placeholder).ReadOnly(readonly || sf.Closed)
+	readonly := blocked || !live()
+	el.FillWidth().FontSize(size).TextColor(k.text).Placeholder(placeholder).ReadOnly(readonly)
 	padX, padY := float32(10), float32(6)
-	if a.tspFieldBare {
+	if composer {
 		// The composer's card is the field's box; it starts at one line,
 		// as Lines asks, without a text area's least height.
 		el.Background(ui.Transparent).Border(0, ui.Transparent).FocusRing(false).Padding(0).MinHeight(0)
@@ -217,42 +272,75 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 			p.composerFocus = false
 		}
 	}
-	if richPlaceholder != nil {
-		el.Draw(func(pt *ui.Painter, r ui.Rect) {
-			if f.text != "" {
-				return
-			}
-			l := ui.ShapeRichText(richPlaceholder, ui.Font{Family: a.tspLook().font, Size: size}, max(r.W-2*padX, 1))
-			pt.Clip(r, 0, func() { pt.TextLayout(l, r.X+padX, r.Y+padY, k.textMuted) })
-		})
-	}
-	if a.tspFocus != "" && a.tspFocus == id {
-		// The program's focus op: this field takes the keys.
-		el.Focus()
-		a.tspFocus = ""
-	}
-	if placeCaret {
-		if runes := utf16ToRunes(f.text, cursor); runes >= 0 {
-			el.SetTextSelection(runes, runes)
+	if p.tspFocus.node == owner && p.tspFocus.key == fieldKey {
+		p.tspFocus = tspFieldFocus{}
+		if t == nil || t.Focus == p && a.tab() == t {
+			el.Focus()
 		}
 	}
-	term := p.term
-	composer := a.tspFieldBare
-	el.OnPaste(func(clip string) bool {
-		if clip != "" {
-			if !composer || !tspLargePaste(clip) {
-				return false
+	changed := el.Changed()
+	reset := changed && (readonly || f.modal())
+	if reset {
+		// A menu command (cut, undo) or a key queued before a mode
+		// transition must not leave an edit in a program-owned field.
+		f.text, changed, placeCaret = f.said, false, true
+		c.Invalidate()
+	}
+	if placeCaret || f.place || f.modal() {
+		x, y := f.anchorRunes, f.caretRunes
+		if placeCaret {
+			x, y = f.programSelection()
+		}
+		if u, v := el.TextAnchorCaret(); u != x || v != y {
+			el.SetTextSelection(x, y)
+		}
+		f.place = false
+	}
+	if reset {
+		f.anchorRunes, f.caretRunes = f.programSelection()
+		f.place = true // the widget still held the rejected edit this build
+	} else {
+		f.anchorRunes, f.caretRunes = el.TextAnchorCaret()
+	}
+	if f.modal() && !el.Focused() && f.anchorRunes != f.caretRunes {
+		// MyGo paints a native selection only at the focus.
+		el.TextRanges(ui.TextRange{Start: min(f.anchorRunes, f.caretRunes), End: max(f.anchorRunes, f.caretRunes), Background: k.busy.Alpha(0.28)})
+	}
+	if mode != "" && f.input == nil {
+		f.input = new(tspModeInput)
+	}
+	if f.modal() {
+		f.input.commit = func(s string) {
+			if !confirm(0, ui.KeyUnknown) && pasteTarget() {
+				term.Send([]byte(s))
 			}
-			// A large paste in omp's composer goes to omp as a paste, as
-			// Tern's does, which collapses it to a chip or asks how to
-			// attach it; the field takes the draft omp then has.
-			p.pasteText = true
-			term.Paste(clip)
+		}
+		el.HandleTextInput(f.input).InputMethod(!strings.EqualFold(mode, "normal") && !strings.EqualFold(mode, "visual"))
+	}
+	if mode != "" || richPlaceholder != nil {
+		a.tspFieldDecor(el, f, k, size, padX, padY, richPlaceholder)
+	}
+	svc := c.Services()
+	el.OnPaste(func(clip string) bool {
+		if confirm(0, ui.KeyUnknown) || !pasteTarget() {
 			return true
 		}
-		// No text: an image or a file, which the program takes through
-		// the terminal, as a paste into it.
-		d := a.services.ReadClipboardData()
+		if clip != "" && !composer && !f.modal() {
+			return false
+		}
+		if q := p.tspPaste; q != nil && (!q.handed || q.offered) {
+			a.toast(ui.Toast{Title: "A paste is still pending", Type: "error"})
+			return true
+		}
+		if clip != "" {
+			// The widget runs this callback between builds, sometimes
+			// with typing still queued. Read its current selection only
+			// after it publishes that typing and we dispatch the edit.
+			f.press = nil
+			p.tspPaste = &tspPaste{key: fieldKey, field: f, term: term, clip: clip, version: version}
+			return true
+		}
+		d := svc.ReadClipboardData()
 		if len(d.Formats()) == 0 {
 			return false
 		}
@@ -260,9 +348,39 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 		term.PasteData(d)
 		return true
 	})
-	caretRunes, selected := &f.caretRunes, &f.selected
 	ctrlCCopies, optionAsAlt := is(a.eff.Terminal.CtrlCCopies), is(a.eff.Terminal.OptionAsAlt)
 	el.OnTextKey(func(tk ui.TextKey) bool {
+		if confirm(tk.Mods, tk.Key) || !live() {
+			return true
+		}
+		if tk.Key == ui.KeyV && tk.Mods&^ui.Shift == ui.Cmd {
+			return false // the widget's paste path, including OnPaste
+		}
+		if q := p.tspPaste; q != nil && q.field == f && !q.handed {
+			a.tspCancelPaste(p, q)
+			return true
+		}
+		selected := f.anchorRunes != f.caretRunes
+		if f.modal() {
+			if tk.Key == ui.KeyC && selected && (tk.Mods == ui.Cmd && ui.Cmd != ui.Ctrl || tk.Mods == ui.Ctrl && ctrlCCopies) {
+				return false
+			}
+			term.SendKey(tk.Mods, tk.Key, "")
+			return true
+		}
+		// A completion list keeps the native draft focused. Its Enter
+		// accepts the completion; it must never press Send instead.
+		if composer && tspCompletionOpen(sf, id) {
+			switch tk.Key {
+			case ui.KeyEnter, ui.KeyEscape, ui.KeyUp, ui.KeyDown, ui.KeyTab, ui.KeyPageUp, ui.KeyPageDown:
+				term.SendKey(tk.Mods, tk.Key, "")
+				return true
+			}
+		}
+		if !area && n.Props["level"] != nil && tk.Mods == 0 && (tk.Key == ui.KeyLeft || tk.Key == ui.KeyRight) {
+			term.SendKey(0, tk.Key, "")
+			return true
+		}
 		// The text area takes the keys it edits with before the pane's
 		// shortcuts (view.go) see them: the composer scrolls with them
 		// itself.
@@ -287,6 +405,7 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 			// omp's turn.
 			if composer && strings.TrimSpace(tk.Text()) != "" {
 				// What is sent shows at the transcript's end (tspSent).
+				p.tspNavigate()
 				term.ScrollToBottom()
 			}
 			pr := tspEnterPress(sf.Root, id)
@@ -294,8 +413,12 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 				send(map[string]any{"ev": "send", "text": tk.Text()})
 				return true
 			}
+			pr.node = p.mirror.Node(sf.ID, sf.Image, pr.id)
+			if pr.node == nil {
+				return true
+			}
 			pr.until = time.Now().Add(tspPressWait)
-			if f.said == tk.Text() {
+			if f.said == tk.Text() && len(f.sent) == 0 {
 				press(pr)
 				return true
 			}
@@ -307,6 +430,9 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 			}
 			return true
 		case tk.Key == ui.KeyZ && tk.Mods&(ui.Ctrl|ui.Cmd) != 0 && tk.Mods&ui.Shift == 0:
+			if owner != n {
+				return false // undo in the native query, then send its edit as keys
+			}
 			send(map[string]any{"ev": "undo"})
 			return true
 		case tk.Key == ui.KeyEscape && tk.Mods == 0 && composer && a.trayEscape(p, sf):
@@ -318,7 +444,7 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 		case tk.Mods&(ui.Ctrl|ui.Cmd|ui.Alt) != 0:
 			// The program's chords (Ctrl+C, Ctrl+R, Alt+P, …): through
 			// the terminal, as any key; the field keeps its own.
-			if text, ok := tspChord(tk.Key, tk.Mods, *selected, ctrlCCopies, optionAsAlt); ok {
+			if text, ok := tspChord(tk.Key, tk.Mods, selected, ctrlCCopies, optionAsAlt); ok {
 				term.SendKey(tk.Mods, tk.Key, text)
 				return true
 			}
@@ -327,7 +453,7 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 			// its lists); inside, they move the caret. A one-line input
 			// has no inside.
 			text := tk.Text()
-			at := runeByte(text, *caretRunes)
+			at := runeByte(text, f.caretRunes)
 			if !area || (tk.Key == ui.KeyUp && !strings.Contains(text[:at], "\n")) || (tk.Key == ui.KeyDown && !strings.Contains(text[at:], "\n")) {
 				term.SendKey(0, tk.Key, "")
 				return true
@@ -339,36 +465,64 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 	// types characters on some layouts), which OnTextKey then never sees:
 	// taken as the key comes instead, the program's Meta chord.
 	el.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputKeyDown || ev.Mods&ui.Alt == 0 {
+		if ev.Kind != ui.InputKeyDown {
 			return false
 		}
-		text, ok := tspChord(ev.Key, ev.Mods, *selected, ctrlCCopies, optionAsAlt)
+		if confirm(ev.Mods, ev.Key) {
+			return true
+		}
+		if ev.Mods&ui.Alt == 0 || !live() {
+			return false
+		}
+		text, ok := tspChord(ev.Key, ev.Mods, f.anchorRunes != f.caretRunes, ctrlCCopies, optionAsAlt)
 		if !ok {
 			return false
 		}
 		term.SendKey(ev.Mods, ev.Key, text)
 		return true
 	})
-	s, e := el.TextSelection()
-	f.caretRunes, f.selected = s, s != e
-	if el.Changed() {
+	if changed {
 		// What the user typed, as the edit over the part that differs
 		// from what the program has, with the caret, which the program
 		// is to echo (hear). A one-line input gets it as keys, through
 		// the terminal: programs filter their lists as their fields
 		// take keys (omp's pickers apply an edit event to the field
 		// alone).
-		cur := runesToUTF16(f.text, s)
+		cur := runesToUTF16(f.text, f.caretRunes)
 		base, baseAt := f.base()
+		f.failed = false
+		f.send(f.text, cur)
 		if area {
 			from, to, ins := textDelta(base, f.text)
 			send(map[string]any{"ev": "edit", "from": from, "to": to, "text": ins, "cursor": cur, "len": utf16Len(base)})
 		} else {
 			tspSendKeys(term, tspEditKeys(base, baseAt, f.text, cur))
 		}
-		f.send(f.text, cur)
+	}
+	if q := p.tspPaste; q != nil && q.field == f {
+		if blocked || !pasteTarget() || !el.Focused() || !composer && !f.modal() {
+			a.tspCancelPaste(p, q)
+		} else {
+			a.tspAdvancePaste(c, p, sf, q)
+		}
 	}
 	return el
+}
+
+func tspCompletionOpen(sf *rex.Surface, field string) bool {
+	if layer := tspLayer(sf); layer != nil {
+		for _, n := range layer.Children {
+			picker := n.Kind == "picker" && n.Props["modal"] == false
+			overlay := n.Kind == "overlay" && n.Props["role"] == "omp.autocomplete"
+			if (picker || overlay) && n.Props["hidden"] != true {
+				at, _ := n.Props["anchor"].(map[string]any)
+				if at["caret"] == field || n.Props["anchor"] == "composer" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // tspEnterPress is what Enter in the composer field of id presses: its
@@ -571,7 +725,7 @@ func tspEditKeys(old string, oldAt int, new string, newAt int) []tspKey {
 			keys = append(keys, tspKey{key: ui.KeyLeft})
 		}
 	}
-	at := max(utf16ToRunes(old, oldAt), 0)
+	at := tspFieldRunes(old, oldAt)
 	from, to = utf16ToRunes(old, from), utf16ToRunes(old, to)
 	move(at, to)
 	for range to - from {
@@ -580,7 +734,7 @@ func tspEditKeys(old string, oldAt int, new string, newAt int) []tspKey {
 	if ins != "" {
 		keys = append(keys, tspKey{text: ins})
 	}
-	move(from+utf8.RuneCountInString(ins), max(utf16ToRunes(new, newAt), 0))
+	move(from+utf8.RuneCountInString(ins), tspFieldRunes(new, newAt))
 	return keys
 }
 

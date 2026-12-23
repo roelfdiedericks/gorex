@@ -25,6 +25,33 @@ type tspPending struct {
 	frames int
 }
 
+// A focus op can arrive before the corresponding placement in the
+// terminal. Bind it to this generation while applying the update, before
+// another update can remove the node or reuse either ID.
+type tspFieldFocus struct {
+	key  tspViewKey
+	node *rex.TSPNode
+}
+
+func (a *App) queueTSPHints(p *Pane, hints []rex.SurfaceHint) {
+	for _, h := range hints {
+		switch h.Op {
+		case "focus":
+			p.tspFocus = tspFieldFocus{
+				key:  tspViewKey{h.SF, h.Image, h.ID},
+				node: p.mirror.Node(h.SF, h.Image, h.ID),
+			}
+			if h.ID == "" {
+				a.focusReq = p
+			}
+		case "toast":
+			a.tspToast(p, h)
+		case "scroll", "reveal":
+			p.tspHints = append(p.tspHints, h)
+		}
+	}
+}
+
 // takeHints moves the hints the pane's mirror gathered into what this
 // frame acts on.
 func (a *App) takeHints(c *ui.Context, p *Pane) {
@@ -32,7 +59,7 @@ func (a *App) takeHints(c *ui.Context, p *Pane) {
 		p.tspPending = append(p.tspPending, tspPending{SurfaceHint: h})
 	}
 	p.tspHints = p.tspHints[:0]
-	a.tspReveal, a.tspFocus = map[string]string{}, ""
+	a.tspReveal = map[string]string{}
 	keep := p.tspPending[:0]
 	for _, h := range p.tspPending {
 		switch h.Op {
@@ -44,12 +71,6 @@ func (a *App) takeHints(c *ui.Context, p *Pane) {
 			a.tspReveal[h.ID] = h.Arg
 			h.frames++
 			keep = append(keep, h)
-		case "focus":
-			a.tspFocus = h.ID
-			if h.ID == "" {
-				// No field: the keys go to the terminal.
-				a.focusReq = p
-			}
 		case "scroll":
 			a.scrollHint(p, h.SurfaceHint)
 		}
@@ -122,26 +143,6 @@ func (p *Pane) overlayScroll(id string) *ui.ScrollState {
 	return st
 }
 
-// tspFollow is a bounded output block's scroll, and how many lines it
-// showed last, to keep it at its end as lines come (tspNode's ansi).
-type tspFollow struct {
-	scroll ui.ScrollState
-	lines  int
-}
-
-// tspFollowOf is the scroll of the output block key, the last ones kept.
-func (p *Pane) tspFollowOf(key string) *tspFollow {
-	if p.tspFollows == nil || len(p.tspFollows) > 64 {
-		p.tspFollows = map[string]*tspFollow{}
-	}
-	f := p.tspFollows[key]
-	if f == nil {
-		f = &tspFollow{}
-		p.tspFollows[key] = f
-	}
-	return f
-}
-
 // tspScopeOpen is whether a picker's group of scopes is open (its
 // section in the scope column), open at first; by picker and group.
 func (p *Pane) tspScopeOpen(key string) *bool {
@@ -203,6 +204,9 @@ func (a *App) revealed(p *Pane, sf *rex.Surface, n *rex.TSPNode, el ui.Element) 
 		dy = b.Y + b.H - (view.Y + view.H)
 	}
 	// Whole rows, as far as shows all of it.
+	if dy != 0 {
+		p.tspNavigate()
+	}
 	if dy < 0 {
 		p.term.ScrollRows(int(math.Floor(float64(dy / cell))))
 	} else if dy > 0 {
@@ -214,6 +218,7 @@ func (a *App) revealed(p *Pane, sf *rex.Surface, n *rex.TSPNode, el ui.Element) 
 // end: a page is the view's rows less one, and less those the dock of a
 // live surface pinned at the bottom covers.
 func (a *App) scrollTerm(p *Pane, by string) {
+	p.tspNavigate()
 	_, rows := p.term.Size()
 	page := rows - 1
 	if view := p.hostBounds; rows > 0 && view.H > 0 {

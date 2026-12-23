@@ -440,6 +440,7 @@ func (a *App) shortcuts(c *ui.Context) {
 type paletteItem struct {
 	title, detail, keys string
 	glyph               string
+	destructive         bool
 	run                 func()
 }
 
@@ -497,7 +498,7 @@ func (a *App) paletteItems() []paletteItem {
 		if !match("Forget " + r.title() + " " + r.Target) {
 			continue
 		}
-		items = append(items, paletteItem{title: "Forget " + r.title(), detail: r.Target + r.Port, glyph: "x",
+		items = append(items, paletteItem{title: "Forget " + r.title(), detail: r.Target + r.Port, glyph: "trash-2", destructive: true,
 			run: func() { forgetRemote(r.Key); a.remotes = loadRemotes() }})
 	}
 	editorTab := a.tab() != nil && a.tab().Kind == paneEditor || a.focusedFile() != nil
@@ -506,7 +507,22 @@ func (a *App) paletteItems() []paletteItem {
 			continue
 		}
 		cmd := cmd
-		items = append(items, paletteItem{title: cmd.Title, keys: cmd.Keys, glyph: "command", run: func() { cmd.Run(a) }})
+		item := paletteItem{title: cmd.Title, keys: cmd.Keys, glyph: "command", run: func() { cmd.Run(a) }}
+		switch cmd {
+		case &cmdSettings, &cmdHostSettings:
+			item.glyph = "settings-2"
+		case &cmdConnLog:
+			item.glyph = "activity"
+		case &cmdNewKey, &cmdImportKey, &cmdConvertKey:
+			item.glyph = "key-round"
+		case &cmdImportHosts:
+			item.glyph = "folder-open"
+		case &cmdRestartServer, &cmdReconnect:
+			item.glyph = "refresh-cw"
+		case &cmdEndAll, &cmdClearScroll, &cmdRestart:
+			item.glyph, item.destructive = "circle-x", true
+		}
+		items = append(items, item)
 	}
 	return items
 }
@@ -544,11 +560,13 @@ func (a *App) palette(c *ui.Context, k *colors) {
 			top = t + 8
 		}
 		backdrop.Background(k.backdrop).Justify(ui.Start).Padding(top, 0, 0, 0)
-		panel.Width(fitWidth(c, 560)).MaxHeight(440).Radius(16).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, 0.06)).Clip()
-		ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder).Children(func() {
-			ui.Icon(c, icon("search")).Size(17, 17).TextColor(k.textFaint)
-			in := ui.TextInputBase(c, &a.paletteQuery).Grow(1).FontSize(15).Placeholder("Type a command, or the name of a pane…").AutoFocus()
+		_, height := c.Size()
+		_, _, bottom, _ := c.SafeArea()
+		room := max(96, height-top-bottom-12)
+		floatingPanel(c, k, panel, false).Label("Command Palette").Width(fitWidth(c, 640)).MaxHeight(room).Clip()
+		ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder).Shrink(0).Children(func() {
+			ui.Icon(c, icon("search")).Size(18, 18).TextColor(c.Theme().Accent)
+			in := ui.TextInputBase(c, &a.paletteQuery).Grow(1).MinWidth(0).Label("Search commands, hosts and panes").FontSize(15).Placeholder("Search commands, hosts and panes…").AutoFocus()
 			if in.Changed() {
 				a.paletteSel, reveal = 0, true
 			}
@@ -564,27 +582,30 @@ func (a *App) palette(c *ui.Context, k *colors) {
 			}
 		})
 		listH := float32(min(max(len(items), 1)*34+12, 384))
-		ui.Scroll(c).Height(listH).Padding(6).Children(func() {
+		ui.Scroll(c).Height(listH).MinHeight(0).Shrink(1).Padding(6).Children(func() {
 			if len(items) == 0 {
 				ui.Text(c, "No matches").FontSize(13).TextColor(k.textFaint).Padding(14)
 			}
 			for i, it := range items {
 				row := ui.Row(c.Key(i)).Height(34).Padding(0, 10).Gap(10).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-				if i == a.paletteSel {
-					row.Background(k.panelSel)
-					if reveal {
-						row.ScrollIntoView()
-					}
-				} else if row.Hovered() {
-					row.Background(k.hover)
+				choiceHighlight(c, k, row, i == a.paletteSel)
+				if i == a.paletteSel && reveal {
+					row.ScrollIntoView()
 				}
 				if row.Clicked() {
 					a.paletteOpen = false
 					it.run()
 				}
 				row.Children(func() {
-					ui.Icon(c, icon(it.glyph)).Size(15, 15).TextColor(k.textMuted)
-					ui.Text(c, it.title).FontSize(13.5).FontWeight(500).TextColor(k.text).SingleLine().Ellipsis("…").Shrink(0.3).MinWidth(0)
+					ink, glyph := k.text, k.textMuted
+					if it.destructive {
+						glyph = c.Theme().Danger
+						if i == a.paletteSel || row.Hovered() {
+							ink = glyph.Mix(k.text, 0.2)
+						}
+					}
+					ui.Icon(c, icon(it.glyph)).Size(15, 15).TextColor(glyph)
+					ui.Text(c, it.title).FontSize(13.5).FontWeight(500).TextColor(ink).SingleLine().Ellipsis("…").Shrink(0.3).MinWidth(0)
 					if it.detail != "" {
 						ui.Text(c, it.detail).FontSize(13).TextColor(k.textFaint).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					}

@@ -92,7 +92,7 @@ func TestTSPEditKeys(t *testing.T) {
 // text the program has of its own (a send, another window's typing)
 // replaces it, even while echoes were awaited that will not come.
 func TestTSPFieldHear(t *testing.T) {
-	f := &tspField{}
+	f := &tspField{anchor: -1}
 	f.text = "ab"
 	f.send("a", 1)
 	f.send("ab", 2)
@@ -100,28 +100,28 @@ func TestTSPFieldHear(t *testing.T) {
 		t.Errorf("base while typing: %q at %d", base, at)
 	}
 	// The echo of "a" comes after "ab" was typed: stale, kept.
-	if f.hear("a", 1) || f.text != "ab" || len(f.sent) != 1 {
+	if f.hear("a", 1, -1, "") || f.text != "ab" || len(f.sent) != 1 {
 		t.Errorf("a stale echo: text %q, waiting %v", f.text, f.sent)
 	}
-	if f.hear("ab", 2) || f.text != "ab" || len(f.sent) != 0 {
+	if f.hear("ab", 2, -1, "") || f.text != "ab" || len(f.sent) != 0 {
 		t.Errorf("the last echo: text %q, waiting %v", f.text, f.sent)
 	}
 	// An edit the program dropped is never echoed; another window's text
 	// comes instead, and is taken.
 	f.text = "abc"
 	f.send("abc", 3)
-	if !f.hear("from window two", 15) || f.text != "from window two" || len(f.sent) != 0 {
+	if !f.hear("from window two", 15, -1, "") || f.text != "from window two" || len(f.sent) != 0 {
 		t.Errorf("the program's own text: text %q, waiting %v", f.text, f.sent)
 	}
 	if base, at := f.base(); base != "from window two" || at != 15 {
 		t.Errorf("base after the program's text: %q at %d", base, at)
 	}
 	// Said again unchanged: nothing.
-	if f.hear("from window two", 15) {
+	if f.hear("from window two", 15, -1, "") {
 		t.Error("the same word heard twice moved the caret")
 	}
 	// The program clears it after a send: taken.
-	if !f.hear("", 0) || f.text != "" {
+	if !f.hear("", 0, -1, "") || f.text != "" {
 		t.Errorf("after a send: %q", f.text)
 	}
 	// The waiting texts are capped.
@@ -130,6 +130,68 @@ func TestTSPFieldHear(t *testing.T) {
 	}
 	if len(f.sent) != tspMaxSent {
 		t.Errorf("waiting %d texts", len(f.sent))
+	}
+}
+
+func TestTSPFieldNativePaste(t *testing.T) {
+	for _, kind := range []string{"input", "editor", "picker"} {
+		t.Run(kind, func(t *testing.T) {
+			v := tspTestField(t, kind, map[string]any{"text": "q", "query": "q"}, false)
+			clip := strings.Repeat("\U00010437", 501)
+			v.tt.SetClipboard(clip)
+			v.tt.Key(ui.Cmd, ui.KeyV)
+			f := v.p.fields[v.key]
+			if f == nil || f.node != v.sf.Root || f.text != "q"+clip {
+				t.Fatal("native paste missed the field or used the wrong owner")
+			}
+			got := v.events()
+			if kind == "editor" {
+				if len(got) != 1 || got[0]["ev"] != "edit" || got[0]["from"] != 1 || got[0]["to"] != 1 ||
+					got[0]["text"] != clip || got[0]["cursor"] != 1003 || got[0]["len"] != 1 {
+					t.Fatal("ordinary editor did not receive a single native edit")
+				}
+				v.expect(t, "")
+			} else {
+				if len(got) != 0 {
+					t.Fatal("one-line search sent a field edit instead of keys")
+				}
+				v.expect(t, clip)
+			}
+			v.p.sweepTSPViews()
+			v.tt.Frame()
+			if v.p.fields[v.key] != f || f.text != "q"+clip {
+				t.Fatal("unrelated frame dropped the field's pending typing")
+			}
+			if kind == "picker" {
+				v.sf.Root.Props["query"] = "q" + clip
+			}
+			v.echo("q"+clip, 1003)
+			if len(f.sent) != 0 || f.text != "q"+clip {
+				t.Fatal("program echo replaced a query or did not settle it")
+			}
+			v.expect(t, "")
+		})
+	}
+}
+
+func TestTSPFieldGeneration(t *testing.T) {
+	v := tspTestField(t, "picker", map[string]any{"query": "one"}, false)
+	v.tt.Type("x")
+	v.expect(t, "x")
+	v.sf.Root = &rex.TSPNode{ID: v.sf.Root.ID, Kind: "picker", Props: map[string]any{"query": "two"}}
+	v.p.mirror.Reset(&rex.SurfaceSet{Surfaces: []*rex.Surface{v.sf}})
+	v.p.surfaces = v.p.mirror.List()
+	v.p.sweepTSPViews()
+	v.tt.Frame()
+	if f := v.p.fields[v.key]; f.node != v.sf.Root || f.text != "two" || len(f.sent) != 0 {
+		t.Fatal("a new picker inherited the previous query")
+	}
+	v.p.surfaces[0].NoListen = true
+	v.tt.SetClipboard(strings.Repeat("q", 4))
+	v.tt.Command("paste")
+	v.expect(t, "")
+	if len(v.events()) != 0 || v.p.fields[v.key].text != "two" {
+		t.Fatal("a non-listening query accepted input")
 	}
 }
 

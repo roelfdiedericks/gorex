@@ -17,7 +17,9 @@ func railGrouped(paragraphs []string, tail ...string) []railStep {
 	for _, p := range append(paragraphs, tail...) {
 		chunks = append(chunks, railChunk{src: p, line: railLineOf(p)})
 	}
-	return railSteps(chunks, len(tail) > 0)
+	r := railText{chunks: chunks}
+	r.group(0, len(tail) != 0)
+	return r.steps
 }
 
 func railStepOf(head int, title bool, n int, rest ...railRest) railStep {
@@ -37,12 +39,12 @@ func TestRailGroupsAThoughtIntoSteps(t *testing.T) {
 		{"a line with Still says the line before it again",
 			railGrouped([]string{"Writing the axis.", "Still writing the axis..."}),
 			[]railStep{railStepOf(0, false, 2, railRest{1, true})}},
-		{"a stream typing Still hides",
+		{"a stream starting with Stil may be distinct",
 			railGrouped([]string{"Still writing the axis..."}, "Stil"),
-			[]railStep{railStepOf(0, false, 1, railRest{1, true})}},
-		{"a stream typing the line before it again hides",
+			[]railStep{railStepOf(0, false, 1), railStepOf(1, false, 1)}},
+		{"shared words alone do not make a repeat",
 			railGrouped([]string{"Writing the axis."}, "Still writing the"),
-			[]railStep{railStepOf(0, false, 1, railRest{1, true})}},
+			[]railStep{railStepOf(0, false, 1), railStepOf(1, false, 1)}},
 		{"a stream saying something else is a step",
 			railGrouped([]string{"Writing the axis."}, "Still writing a"),
 			[]railStep{railStepOf(0, false, 1), railStepOf(1, false, 1)}},
@@ -69,14 +71,141 @@ func TestRailGroupsAThoughtIntoSteps(t *testing.T) {
 	if railLineOf("**Note:** the cache is cold.") != railProse || railLineOf("**a** and **b**") != railProse {
 		t.Error("bold opening a paragraph is read as a title")
 	}
-	if got := railShown("Still writing axis.", railCut("Still writing axis.", railProse)); got != "Writing axis." {
-		t.Errorf("Still left out: %q", got)
-	}
-	if railCut("Still, the axis.", railProse) != 0 || railCut("Still ", railProse) != 0 || railCut("**Still checking**", railTitle) != 0 {
-		t.Error("Still cut where it says something")
-	}
-	if got := railChunks("One.\n\n```go\na\n\nb\n```\nTwo\nlines.\n\n\n- x\n- y"); len(got) != 4 || got[1] != "```go\na\n\nb\n```" {
+	if got, _ := railChunks("One.\n\n```go\na\n\nb\n```\nTwo\nlines.\n\n\n- x\n- y"); len(got) != 4 || got[1] != "```go\na\n\nb\n```" {
 		t.Errorf("chunks %q", got)
+	}
+}
+
+func TestRailStreamingMarkersAndSharedPrefixes(t *testing.T) {
+	a, _ := newTestApp(t)
+	p := a.tab().Focus
+	sf := &rex.Surface{ID: "s", Image: 1}
+	md := wkWords("body", "", true)
+	rail := func(text string) *railText {
+		md.Props["text"] = text
+		md.Rev++
+		return a.railOf(p, sf, md, true)
+	}
+	for _, block := range []string{"- item", "12. item", "3) item", "```go\ncode\n\nmore\n```", "~~~js\nx\n~~~", "***"} {
+		for i := 1; i <= len(block); i++ {
+			r := rail("Before.\n\n" + block[:i])
+			if len(r.steps) != 1 || len(r.steps[0].rest) != 1 || r.steps[0].rest[0].again {
+				t.Fatalf("marker %q flashed a step or hid its text: %+v", block[:i], r.steps)
+			}
+		}
+	}
+	for _, tail := range []string{"I", "I need to check", "I need to check A", "I need to check A and B", "Stil", "Still checking"} {
+		r := rail("I need to check A\n\n" + tail)
+		if len(r.steps) != 2 || workStr(r.chunks[r.steps[1].head].node, "text") != tail {
+			t.Fatalf("live prefix %q disappeared or changed: %+v", tail, r.steps)
+		}
+	}
+	r := rail("**Checking**\nReason.\n\n**Checking more**\nSecond reason.")
+	if len(r.steps) != 2 || r.steps[1].head != 2 || len(r.steps[1].rest) != 1 {
+		t.Fatalf("a title lost its step at a single newline: %+v", r.steps)
+	}
+	r = rail("Checking.\n\nStill checking...\n\n")
+	if len(r.steps) != 1 || r.steps[0].n != 2 {
+		t.Fatalf("completed repeat not counted: %+v", r.steps)
+	}
+}
+
+// The selected paragraph must neither rewrap nor lose its selection as
+// the second step, the answer and the end of the run arrive.
+func TestRailThoughtThroughAnswer(t *testing.T) {
+	for _, mode := range []string{"first", "after tool", "work off", "inline without heading"} {
+		t.Run(mode, func(t *testing.T) {
+			a, _ := newTestApp(t)
+			a.eff = builtin
+			settings := builtin
+			settings.OMP.FoldWork = new(mode != "work off")
+			settings.OMP.FoldThinking = new(false)
+			a.tsp = tspStyleOf(&settings)
+			p := a.tab().Focus
+			sf := &rex.Surface{ID: "s", Image: 1}
+			const body = "Checking the cache before opening the socket."
+			th := wkThought("thought", 0, true)
+			md := th.Children[0]
+			md.Props["text"] = "**First**\n\n" + body
+			head := &rex.TSPNode{Kind: "text", ID: "head", Props: map[string]any{"text": "Thinking"}}
+			if mode != "inline without heading" {
+				th.Children = []*rex.TSPNode{head, md}
+				th.Props["head"], th.Props["collapsed"] = head.ID, false
+			}
+			reply := wkReply("answer", 3000, th)
+			main := wkMain(wkPrompt("user"))
+			if mode == "after tool" {
+				main.Children = append(main.Children, wkTool("read", "read", "read it", 1000, 200))
+			}
+			main.Children = append(main.Children, reply)
+			tt := ui.NewTester(func(c *ui.Context) { a.tspNode(c, a.k, a.tab(), p, sf, main) }, 360, 650)
+			tt.Frame()
+			first, ok := tt.Find(body)
+			if !ok {
+				t.Fatalf("no live body in %q", tt.Texts())
+			}
+			y := first.Y + 5
+			tt.Press(first.X+1, y)
+			tt.Move(first.X+80, y)
+			tt.Release(first.X+80, y)
+			frame := func(stage string) {
+				t.Helper()
+				main.Rev++
+				reply.Rev++
+				tt.Frame()
+				if rect, ok := tt.Find(body); !ok || rect != first || !tt.HasText("Second") {
+					t.Fatalf("%s moved the rail: %+v -> %+v, %q", stage, first, rect, tt.Texts())
+				}
+			}
+			md.Props["text"] = "**First**\n\n" + body + "\n\n**Second**\n\nFollowing up."
+			md.Rev++
+			th.Rev++
+			frame("next step")
+			th.Props["role"], th.Props["collapsed"] = "omp.thinking", true
+			head.Props["text"] = "Thought for 2s"
+			th.Rev++
+			words := wkWords("words", "The answer.", true)
+			reply.Children = append(reply.Children, words)
+			frame("first answer words")
+			words.Props["stream"] = false
+			words.Rev++
+			frame("finished answer")
+			tt.Command("copy")
+			if got := tt.Clipboard(); !strings.HasPrefix(got, "Checking") || !strings.Contains(body, got) {
+				t.Fatalf("selection across thought transitions copied %q", got)
+			}
+		})
+	}
+}
+
+func TestRailDisclosureFollowsHead(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.eff = builtin
+	on := builtin
+	on.OMP.FoldThinking, on.OMP.FoldWork = new(true), new(false)
+	a.tsp = tspStyleOf(&on)
+	p := a.tab().Focus
+	sf := &rex.Surface{ID: "s", Image: 1}
+	th := wkThought("thought", 2000, false)
+	th.Props["collapsed"] = false
+	md := th.Children[0]
+	const suffix = "\n\nFirst body.\n\n**Last**\n\nLast body."
+	md.Props["text"] = "**First**" + suffix
+	main := wkMain(wkReply("r", 1000, th), wkTool("read", "read", "", 3000, 100))
+	tt := ui.NewTester(func(c *ui.Context) { a.tspNode(c, a.k, a.tab(), p, sf, main) }, 480, 520)
+	tt.Frame()
+	if err := tt.Click("Last"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("Last body.") {
+		t.Fatalf("disclosure failed: %q", tt.Texts())
+	}
+	md.Props["text"] = "First." + suffix
+	md.Rev++
+	tt.Frame()
+	if !tt.HasText("Last body.") {
+		t.Fatalf("a step inserted above took the disclosure: %q", tt.Texts())
 	}
 }
 

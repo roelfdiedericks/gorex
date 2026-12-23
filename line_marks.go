@@ -69,8 +69,8 @@ func (m *lineMarks) colors(k *colors) (wash, bar ui.Color) {
 // range after the file's name in the card's head (api.go:225-280); for
 // any other call with a line there, that line to go to; nil for none.
 func toolLineMarks(n *rex.TSPNode, file string) *lineMarks {
-	if hunks, ok := toolHunks(n, baseName(file)); ok {
-		return hunkMarks(hunks)
+	if m := toolDiffMarks(n, baseName(file)); m != nil {
+		return m
 	}
 	target, _ := n.Props["target"].(string)
 	name, _ := n.Props["name"].(string)
@@ -93,42 +93,38 @@ func textLineMarks(text, file, tool string) *lineMarks {
 	return m
 }
 
-// toolHunks finds the hunks of the diff in tool call n's body that is of
-// the file named base, or of no file named.
-func toolHunks(n *rex.TSPNode, base string) ([]any, bool) {
+// Look only inside the linked tool or file section. Unnumbered fragments
+// can be drawn as a diff but cannot locate anything in the file on disk.
+func toolDiffMarks(n *rex.TSPNode, base string) *lineMarks {
 	for _, ch := range n.Children {
-		if ch.Kind == "diff" {
-			hunks, _ := ch.Props["hunks"].([]any)
-			path, _ := ch.Props["path"].(string)
-			if len(hunks) > 0 && (path == "" || baseName(path) == base) {
-				return hunks, true
+		if ch.Kind != "diff" {
+			if m := toolDiffMarks(ch, base); m != nil {
+				return m
 			}
 			continue
 		}
-		if h, ok := toolHunks(ch, base); ok {
-			return h, true
+		if path := workStr(ch, "path"); path != "" && !samePath(baseName(path), base) {
+			continue
+		}
+		hunks, _ := ch.Props["hunks"].([]any)
+		text := workStr(ch, "text")
+		if len(hunks) == 0 && !strings.HasPrefix(text, "@@ ") && !strings.Contains(text, "\n@@ ") {
+			continue
+		}
+		if patches, ok := tspDiffPatches(ch); ok && len(patches) == 1 {
+			return patchMarks(patches[0].Hunks)
 		}
 	}
-	return nil, false
+	return nil
 }
 
-// hunkMarks are the lines a diff's hunks added, in the file as it was
-// written: each hunk counts from its newStart, from 1, through its
-// context and added lines. The line to go to is where the first hunk
-// changed something, its first added or removed line.
-func hunkMarks(hunks []any) *lineMarks {
+// Count from each hunk's newStart, from 1, through its context and
+// additions. Go to the first change even when it only removed lines.
+func patchMarks(hunks []editor.PatchHunk) *lineMarks {
 	m := &lineMarks{wrote: true, line: -1}
 	for _, h := range hunks {
-		h, _ := h.(map[string]any)
-		start, _ := h["newStart"].(float64)
-		lines, _ := h["lines"].([]any)
-		n := max(int(start), 1) - 1
-		for _, l := range lines {
-			s, _ := l.(string)
-			if s == "" {
-				n++
-				continue
-			}
+		n := max(h.NewStart, 1) - 1
+		for _, s := range h.Lines {
 			switch s[0] {
 			case '+':
 				if m.line < 0 {
@@ -144,7 +140,7 @@ func hunkMarks(hunks []any) *lineMarks {
 				if m.line < 0 {
 					m.line = n
 				}
-			default:
+			case ' ':
 				n++
 			}
 		}

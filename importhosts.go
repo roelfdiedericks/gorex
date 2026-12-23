@@ -452,75 +452,65 @@ func (a *App) importDialog(c *ui.Context, k *colors) {
 		return
 	}
 	open := true
-	dialog(c, k, &open, 640, 0, func(box ui.Element) {
-		box.Padding(18, 20).Gap(12)
-		ui.Text(c, "Import hosts from PuTTY and KiTTY").FontSize(14).FontWeight(700).TextColor(k.text)
+	head := dialogHeading{"folder-open", "Import hosts from PuTTY and KiTTY", c.Theme().Accent}
+	formDialog(c, k, &open, 660, head, func() {
 		switch {
 		case f.loading:
-			ui.Text(c, "Reading the saved sessions…").FontSize(12.5).TextColor(k.textMuted)
+			dialogText(c, k, "Reading saved sessions…")
 		case len(f.rows) == 0:
-			ui.Text(c, "No saved ssh sessions were found in PuTTY or KiTTY. If your KiTTY keeps its sessions in a folder, choose that folder.").
-				FontSize(12.5).TextColor(k.textMuted).LineHeight(1.45)
+			dialogNotice(c, k, "folder", "No saved SSH sessions found. If KiTTY stores its sessions in a folder, choose that folder below.", c.Theme().Accent)
 		default:
-			ui.Text(c, "Each session becomes a host that uses GoRex's server, with the session's name. Sessions for hosts already in GoRex are not imported.").
-				FontSize(12).TextColor(k.textFaint).LineHeight(1.4)
-			ui.Scroll(c.Key("import-rows")).MaxHeight(420).Children(func() {
-				ui.Column(c).Gap(10).Children(func() {
-					for i, r := range f.rows {
-						a.importRow(c.Key("import/"+strconv.Itoa(i)), k, r)
+			dialogText(c, k, "GoRex keeps each session's name and uses its own server to connect. Hosts already in GoRex are skipped.")
+			prefsCard(c, k).Children(func() {
+				for i, r := range f.rows {
+					if i != 0 {
+						prefsRule(c, k)
 					}
-				})
+					a.importRow(c.Key(i), k, r)
+				}
 			})
 		}
 		for _, p := range f.problems {
-			ui.Text(c, p).FontSize(11.5).TextColor(ui.Hex("#ef4444")).LineHeight(1.35).Selectable()
+			dialogNotice(c, k, "circle-x", p, c.Theme().Danger)
 		}
-		dialogButtons(c, func() {
-			if textButton(c, k, "Choose KiTTY Folder…").Clicked() && !f.loading {
-				a.chooseKittyFolder(f)
-			}
-			// One button ticks every session that can be imported, or,
-			// when all are, none; greyed when none can be.
-			all, some := true, false
+	}, func() {
+		if ui.Button(c, "Choose KiTTY Folder…").Disabled(f.loading).Clicked() {
+			a.chooseKittyFolder(f)
+		}
+		n, available := 0, 0
+		if !f.loading && len(f.rows) > 0 {
 			for _, r := range f.rows {
 				if r.blocked == "" {
-					some = true
-					all = all && r.checked
+					available++
+					if r.checked {
+						n++
+					}
 				}
 			}
-			switch {
-			case f.loading || len(f.rows) == 0:
-			case !some:
-				ui.Box(c).Height(22).Padding(0, 9).Center().Shrink(0).Children(func() {
-					ui.Text(c, "Select All").FontSize(12).FontWeight(600).TextColor(k.textFaint)
-				})
-			default:
-				label := "Select All"
-				if all {
-					label = "Select None"
-				}
-				if textButton(c, k, label).Clicked() {
-					for _, r := range f.rows {
-						if r.blocked == "" {
-							r.checked = !all
+			label := "Select All"
+			if n > 0 && n == available {
+				label = "Select None"
+			}
+			if ui.Button(c, label).Disabled(available == 0).Clicked() {
+				selectAll := n != available
+				n = 0
+				for _, r := range f.rows {
+					if r.blocked == "" {
+						r.checked = selectAll
+						if selectAll {
+							n++
 						}
 					}
 				}
 			}
-			ui.Box(c).Grow(1)
-			if textButton(c, k, "Cancel").Clicked() {
-				a.importForm = nil
-			}
-			n := 0
-			for _, r := range f.rows {
-				if r.checked && r.blocked == "" {
-					n++
-				}
-			}
-			if n > 0 && !f.loading && textButton(c, k, "Import "+strconv.Itoa(n)).Clicked() {
-				a.later(c, func() { a.importChosen(f) })
-			}
-		})
+		}
+		ui.Box(c).Grow(1)
+		if ui.Button(c, "Cancel").Clicked() {
+			a.importForm = nil
+		}
+		if n > 0 && ui.PrimaryButton(c, "Import "+strconv.Itoa(n)).Clicked() {
+			a.later(c, func() { a.importChosen(f) })
+		}
 	})
 	if !open {
 		a.importForm = nil
@@ -530,22 +520,22 @@ func (a *App) importDialog(c *ui.Context, k *colors) {
 // importRow draws a session's row: a tick, its name and where it was
 // found, the host it becomes, and its notes.
 func (a *App) importRow(c *ui.Context, k *colors, r *importCandidate) {
-	ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
-		ui.Checkbox(c, &r.checked, "").Disabled(r.blocked != "")
+	ui.Row(c).Padding(11, 14).Gap(10).AlignItems(ui.Start).Children(func() {
+		ui.Checkbox(c, &r.checked, "").Label(r.s.Name).Disabled(r.blocked != "")
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			where := r.s.Source
 			if r.s.Folder != "" {
 				where += " · " + r.s.Folder
 			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, r.s.Name).FontSize(13).FontWeight(600).TextColor(k.text).SingleLine().Ellipsis("…").Shrink(0).MaxWidth(260)
+				ui.Text(c, r.s.Name).FontSize(13).FontWeight(600).TextColor(k.text).SingleLine().Ellipsis("…").Shrink(0.3).MinWidth(0).Tooltip(r.s.Name)
 				ui.Text(c, where).FontSize(11.5).TextColor(k.textFaint).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			})
 			dest := r.spec
 			if len(r.options) > 0 {
 				dest += "   " + strings.Join(r.options, " ")
 			}
-			ui.Text(c, dest).FontSize(12).TextColor(k.textMuted).SingleLine().Ellipsis("…")
+			ui.Text(c, dest).FontSize(12).TextColor(k.textMuted).SingleLine().Ellipsis("…").Tooltip(dest)
 			if r.blocked != "" {
 				ui.Text(c, r.blocked).FontSize(11.5).TextColor(k.attention).LineHeight(1.35)
 			}

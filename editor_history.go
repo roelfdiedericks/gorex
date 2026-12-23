@@ -182,7 +182,7 @@ const (
 // askUnsaved asks what to do with a file's unsaved changes: save them,
 // drop them, or stop. Without the dialog, they are dropped.
 func (a *App) askUnsaved(e *fileView) int {
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+	res, err := messageBox(mygo.MessageOptions{
 		Parent: a.win, Type: mygo.MessageWarning, Title: "Save " + baseName(e.path) + "?",
 		Message: "The file has unsaved changes.",
 		Buttons: []string{"Save", "Don't Save", "Cancel"}, DefaultButton: 0, CancelButton: 2,

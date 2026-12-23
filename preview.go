@@ -59,7 +59,10 @@ const backMarker = "/?gorex-back"
 // in one shown by itself asks for the document back, unless the page
 // took the key (the lightbox closing).
 const preloadScript = `document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !e.defaultPrevented) location.href = new URL("` + backMarker + `", location.href).href;
+  if (e.key === "Escape" && !e.defaultPrevented) {
+    e.preventDefault(); // Don't also forward the same Escape to the native popup.
+    location.href = new URL("` + backMarker + `", location.href).href;
+  }
 });`
 
 // viewable is how the engine shows a file by its name: "image" in

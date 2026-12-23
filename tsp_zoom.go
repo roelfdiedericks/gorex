@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"gorex/internal/rex"
 )
 
 // The zoom view shows a surface's picture (an image, a Mermaid diagram)
@@ -13,6 +15,8 @@ import (
 // the pointer, up to eight times its own size; dragging it, or scrolling a
 // touchpad, moves it; a double-click goes between fitted and its own size.
 // The keys + and - zoom, 0 fits, 1 shows its own size, the arrows move it.
+// Page Up and Down step through a run's pictures; Left and Right step
+// too while the picture fits.
 // A click beside it, or Escape, closes it. A diagram drawn from its SVG
 // stays sharp at any zoom.
 
@@ -45,6 +49,14 @@ type tspViewer struct {
 	pressed, dragged bool
 	glideFrom        [3]float32
 	glides           int
+
+	// For a gallery, keep the scan's descriptions, not the pictures.
+	// The node, not the index or blob, identifies a read across frames.
+	shots        []workShot
+	index        int
+	key          tspViewKey
+	node         *rex.TSPNode
+	blob, reason string
 }
 
 // zoomPicture opens the zoom view over pane p on picture pic, whose own
@@ -56,10 +68,36 @@ func (a *App) zoomPicture(p *Pane, pic ui.ImageSource, w, h float32, name, path 
 	a.tspZoom = &tspViewer{pane: p, pic: pic, name: name, path: path, w: w, h: h, fit: true, zoom: 1}
 }
 
+// zoomWork opens the whole run at the clicked picture, including pictures
+// whose data is still on its way.
+func (a *App) zoomWork(k *colors, p *Pane, sf *rex.Surface, shots []workShot, index int) {
+	if index < 0 || index >= len(shots) {
+		return
+	}
+	a.tspZoom = &tspViewer{pane: p, key: tspViewKey{sf: sf.ID, image: sf.Image}}
+	a.tspZoom.showShot(a, k, shots, index)
+}
+
+// showShot follows the selected node through a rescan. A different read
+// (even of the same blob) starts fitted, without the previous glide or
+// drag. Release the old picture before admitting the new one.
+func (v *tspViewer) showShot(a *App, k *colors, shots []workShot, index int) {
+	s := &shots[index]
+	if s.node != v.node || s.blob != v.blob {
+		*v = tspViewer{pane: v.pane, key: tspViewKey{v.key.sf, v.key.image, s.node.ID},
+			node: s.node, blob: s.blob, fit: true, zoom: 1}
+	}
+	v.shots, v.index, v.name, v.path = shots, index, s.name, s.path
+	v.pic, v.w, v.h, v.reason = a.tspBlob(k, v.pane, s.blob)
+	if v.pic == nil {
+		v.w, v.h, v.fit = s.w, s.h, true
+	}
+}
+
 // fitZoom is the zoom at which the picture fits the view, at most its own
 // size.
 func (v *tspViewer) fitZoom() float32 {
-	return min(1, (v.vw-2*zoomMargin)/v.w, (v.vh-2*zoomMargin)/v.h)
+	return min(1, max(1, v.vw-2*zoomMargin)/v.w, max(1, v.vh-2*zoomMargin)/v.h)
 }
 
 // zoomAt zooms to z, within its bounds, keeping the picture's point at
@@ -102,6 +140,58 @@ func (v *tspViewer) glide(shown [3]float32, change func()) {
 	v.glides++
 }
 
+// Register every key on the focused view every frame, even on a key
+// press or while waiting for a picture. The pane's page shortcuts and
+// the window's Escape must not get the next key.
+func zoomKey(view ui.Element) ui.Key {
+	var pressed ui.Key
+	for _, key := range [...]ui.Key{ui.KeyEscape, ui.KeyPageUp, ui.KeyPageDown, ui.KeyLeft, ui.KeyRight,
+		ui.KeyUp, ui.KeyDown, ui.KeyEqual, ui.KeyMinus, ui.Key0, ui.Key1} {
+		if view.Shortcut(0, key) {
+			pressed = key
+		}
+	}
+	if view.Shortcut(ui.Shift, ui.KeyEqual) {
+		pressed = ui.KeyEqual
+	}
+	return pressed
+}
+
+// zoomControls keeps the name shrinkable and the actions within a narrow
+// pane. The file button belongs to this path, not to its old position.
+func (a *App) zoomControls(c *ui.Context, k *colors, v *tspViewer, z float32) (step int, open bool) {
+	ui.Row(c.Key("caption")).FillWidth().Wrap().Justify(ui.Center).AlignItems(ui.Center).GapX(10).GapY(4).Shrink(0).Children(func() {
+		text := func(s string) ui.Element {
+			return ui.Text(c, s).FontSize(a.tspText(12)).TextColor(ui.RGB(230, 230, 230)).SingleLine().MinWidth(0).Ellipsis("…")
+		}
+		if v.name != "" {
+			text(v.name).MaxWidthPercent(100).Tooltip(v.name)
+		}
+		if v.pic != nil {
+			text(fmt.Sprintf("%.0f×%.0f · %.0f%%", v.w, v.h, z*100))
+		}
+		if len(v.shots) > 1 {
+			ui.Row(c.Key("gallery")).AlignItems(ui.Center).Background(k.panel).Radius(7).Gap(4).Shrink(0).Children(func() {
+				if iconButton(c.Key("prev"), k, "arrow-left", "Previous", 26, 15).
+					Tooltip("Previous (Page Up)").Disabled(v.index == 0).Clicked() {
+					step = -1
+				}
+				ui.Text(c, fmt.Sprintf("%d / %d", v.index+1, len(v.shots))).FontSize(a.tspText(12)).TextColor(k.text).SingleLine()
+				if iconButton(c.Key("next"), k, "arrow-right", "Next", 26, 15).
+					Tooltip("Next (Page Down)").Disabled(v.index == len(v.shots)-1).Clicked() {
+					step = 1
+				}
+			})
+		}
+		if v.path != "" {
+			ui.Box(c.Key("open")).Background(k.panel).Radius(6).Shrink(0).Children(func() {
+				open = textButton(c.Key(v.path), k, "Open File").Tooltip(v.path).Clicked()
+			})
+		}
+	})
+	return step, open
+}
+
 // surfaceZoom draws the zoom view over pane p, when it shows a picture of
 // p's.
 func (a *App) surfaceZoom(c *ui.Context, k *colors, t *Tab, p *Pane) {
@@ -109,11 +199,39 @@ func (a *App) surfaceZoom(c *ui.Context, k *colors, t *Tab, p *Pane) {
 	if v == nil || v.pane != p {
 		return
 	}
-	closed, open := false, false
-	view := ui.Column(c.Key("tsp-zoom")).Absolute().Fill().Background(ui.RGBA(0, 0, 0, 0.75)).
+	view := ui.Column(c.Key("tsp-zoom")).Absolute().Fill().Clip().Background(ui.RGBA(0, 0, 0, 0.75)).
 		Gap(8).Padding(16).Focusable().FocusRing(false).Focus().Font(a.tspLook().font)
+	key := zoomKey(view)
+	closed := key == ui.KeyEscape
+	if v.node != nil && !closed {
+		shots, index := p.workGalleryFor(v.key, v.node)
+		if index < 0 {
+			closed = true
+		} else {
+			switch {
+			case key == ui.KeyPageUp || v.fit && key == ui.KeyLeft:
+				index = max(0, index-1)
+			case key == ui.KeyPageDown || v.fit && key == ui.KeyRight:
+				index = min(len(shots)-1, index+1)
+			}
+			v.showShot(a, k, shots, index)
+		}
+	}
+	var step int
+	var open bool
 	view.Children(func() {
+		if closed {
+			return
+		}
 		stage := ui.Box(c.Key("stage")).Grow(1).FillWidth().MinHeight(0).Clip()
+		if v.pic == nil {
+			stage.Center().Children(func() {
+				ui.Text(c, v.reason).FontSize(a.tspText(13)).TextColor(ui.RGB(230, 230, 230)).PassThrough()
+			})
+			closed = stage.Clicked()
+			step, open = a.zoomControls(c, k, v, 0)
+			return
+		}
 		r := stage.Bounds()
 		if r.W != v.vw || r.H != v.vh {
 			v.vw, v.vh = r.W, r.H
@@ -122,7 +240,10 @@ func (a *App) surfaceZoom(c *ui.Context, k *colors, t *Tab, p *Pane) {
 			}
 		}
 		if v.vw <= 0 || v.vh <= 0 {
-			return // laid out in the next frame
+			// Keep the controls laid out even if they take the whole
+			// height of a short pane.
+			step, open = a.zoomControls(c, k, v, v.zoom)
+			return
 		}
 		if v.fit {
 			v.zoom, v.cx, v.cy = v.fitZoom(), v.w/2, v.h/2
@@ -130,10 +251,12 @@ func (a *App) surfaceZoom(c *ui.Context, k *colors, t *Tab, p *Pane) {
 		// What shows: where the view is, or on its way there.
 		to := [3]float32{v.zoom, v.cx, v.cy}
 		shown := to
-		if f := stage.Animate("glide", float32(v.glides), zoomGlide); f < float32(v.glides) {
-			s := float32(v.glides) - f // from 1 at the start to 0
-			for i := range shown {
-				shown[i] = to[i] + (v.glideFrom[i]-to[i])*s
+		if a.tspMotion() {
+			f := stage.Animate("glide", float32(v.glides), zoomGlide)
+			if s := min(1, float32(v.glides)-f); s > 0 {
+				for i := range shown {
+					shown[i] = to[i] + (v.glideFrom[i]-to[i])*s
+				}
 			}
 		}
 		z, cx, cy := shown[0], shown[1], shown[2]
@@ -194,37 +317,24 @@ func (a *App) surfaceZoom(c *ui.Context, k *colors, t *Tab, p *Pane) {
 			ui.Image(c.Key("picture"), v.pic).Absolute().Left(left).Top(top).Size(v.w*z, v.h*z).
 				Background(k.panel).Radius(6).PassThrough()
 		})
-		ui.Row(c).Gap(12).AlignItems(ui.Center).AlignSelf(ui.Center).Shrink(0).Children(func() {
-			caption := fmt.Sprintf("%.0f×%.0f · %.0f%%", v.w, v.h, z*100)
-			if v.name != "" {
-				caption = v.name + "  " + caption
-			}
-			ui.Text(c, caption).FontSize(a.tspText(12)).TextColor(ui.RGB(230, 230, 230))
-			if v.path != "" {
-				open = textButton(c, k, "Open File").Tooltip(v.path).Clicked()
-			}
-		})
-		// The keys, from where the picture shows.
-		key := func(mods ui.Modifiers, k ui.Key) bool { return view.Shortcut(mods, k) }
-		switch {
-		case key(0, ui.KeyEqual), key(ui.Shift, ui.KeyEqual):
+		step, open = a.zoomControls(c, k, v, z)
+		switch key {
+		case ui.KeyEqual:
 			v.glide(shown, func() { v.zoomAt(v.zoom*zoomStep, v.vw/2, v.vh/2) })
-		case key(0, ui.KeyMinus):
+		case ui.KeyMinus:
 			v.glide(shown, func() { v.zoomAt(v.zoom/zoomStep, v.vw/2, v.vh/2) })
-		case key(0, ui.Key0):
+		case ui.Key0:
 			v.glide(shown, func() { v.fit = true })
-		case key(0, ui.Key1):
+		case ui.Key1:
 			v.glide(shown, func() { v.zoomAt(1, v.vw/2, v.vh/2) })
-		case key(0, ui.KeyLeft):
+		case ui.KeyLeft:
 			v.moveBy(-zoomArrow, 0)
-		case key(0, ui.KeyRight):
+		case ui.KeyRight:
 			v.moveBy(zoomArrow, 0)
-		case key(0, ui.KeyUp):
+		case ui.KeyUp:
 			v.moveBy(0, -zoomArrow)
-		case key(0, ui.KeyDown):
+		case ui.KeyDown:
 			v.moveBy(0, zoomArrow)
-		case key(0, ui.KeyEscape):
-			closed = true
 		}
 	})
 	if open {
@@ -236,5 +346,9 @@ func (a *App) surfaceZoom(c *ui.Context, k *colors, t *Tab, p *Pane) {
 	if closed {
 		a.tspZoom = nil
 		a.surfacePressed(t, p)
+		c.Invalidate()
+	} else if step != 0 {
+		v.showShot(a, k, v.shots, v.index+step)
+		c.Invalidate()
 	}
 }

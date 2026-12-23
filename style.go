@@ -67,7 +67,7 @@ var lightColors = colors{
 	panel:       ui.RGBA(252, 252, 253, 0.97),
 	panelBorder: ui.RGBA(0, 0, 0, 0.08),
 	panelSel:    ui.RGBA(46, 111, 208, 0.12),
-	backdrop:    ui.RGBA(40, 20, 40, 0.06),
+	backdrop:    ui.RGBA(29, 29, 31, 0.08),
 }
 
 var darkColors = colors{
@@ -102,10 +102,10 @@ var darkColors = colors{
 	attention: ui.Hex("#fbbf24"),
 	exited:    ui.Hex("#636366"),
 
-	panel:       ui.RGBA(38, 38, 42, 0.97),
+	panel:       ui.RGBA(26, 30, 40, 0.985),
 	panelBorder: ui.RGBA(255, 255, 255, 0.1),
 	panelSel:    ui.RGBA(108, 178, 255, 0.18),
-	backdrop:    ui.RGBA(0, 0, 0, 0.2),
+	backdrop:    ui.RGBA(0, 0, 0, 0.30),
 }
 
 // runningColors are the colors of the Running color setting, for light

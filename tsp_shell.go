@@ -23,8 +23,20 @@ import (
 // ("view:raw", "layer:color", "split", "inspect", "select:<node>",
 // "expand:<node>", "play", "seek:3", …); omp sends the presentation again.
 
-// tspShellView is a shell node's presentation, read from its props.
+// Each side keeps its own place: Original and Pseudo can have different
+// numbers of rows, and either side can wrap.
 type tspShellView struct {
+	node   *rex.TSPNode
+	seen   uint64
+	rev    uint64
+	hover  string
+	visual tspShellWindow
+	raw    tspShellWindow
+	focus  map[string]bool
+	tspShellPresentation
+}
+
+type tspShellPresentation struct {
 	view     string
 	layers   map[string]bool
 	split    bool
@@ -36,7 +48,7 @@ type tspShellView struct {
 	cursor, length int
 	trimmed        bool
 	running        bool
-	rows, original []map[string]any
+	rows, original []tspShellRow
 	output         string
 	message        string
 }
@@ -49,8 +61,8 @@ var tspShellLayers = []struct{ name, label string }{
 // tspShellSpeeds are the replay's speeds.
 var tspShellSpeeds = []float64{0.5, 1, 2, 4}
 
-func tspShellOf(pres map[string]any) tspShellView {
-	v := tspShellView{layers: map[string]bool{}, expanded: map[string]bool{}, cursor: -1, speed: 1}
+func tspShellOf(pres map[string]any) tspShellPresentation {
+	v := tspShellPresentation{layers: map[string]bool{}, expanded: map[string]bool{}, cursor: -1, speed: 1}
 	prefs, _ := pres["preferences"].(map[string]any)
 	v.view, _ = prefs["view"].(string)
 	if layers, ok := prefs["layers"].(map[string]any); ok {
@@ -78,8 +90,10 @@ func tspShellOf(pres map[string]any) tspShellView {
 		v.trimmed, _ = tl["trimmed"].(bool)
 	}
 	v.running, _ = pres["running"].(bool)
-	v.rows = tspMaps(pres["rows"])
-	v.original = tspMaps(pres["original"])
+	v.rows = tspShellRows(pres["rows"])
+	if v.split && v.view != "raw" {
+		v.original = tspShellRows(pres["original"])
+	}
 	v.output, _ = pres["output"].(string)
 	v.message, _ = pres["message"].(string)
 	return v
@@ -100,15 +114,77 @@ func tspMaps(v any) []map[string]any {
 	return out
 }
 
+type tspShellRow struct {
+	props                                map[string]any
+	segments, effects, notes             []map[string]any
+	active, failed, activeSeg, failedSeg bool
+}
+
+func tspShellRows(value any) []tspShellRow {
+	list := tspList(value)
+	rows := make([]tspShellRow, 0, len(list))
+	for _, x := range list {
+		m, ok := x.(map[string]any)
+		if !ok {
+			continue
+		}
+		r := tspShellRow{props: m, segments: tspMaps(m["segments"]), effects: tspMaps(m["effects"]), notes: tspMaps(m["annotations"])}
+		for _, s := range r.segments {
+			r.activeSeg = r.activeSeg || s["active"] == true
+			r.failedSeg = r.failedSeg || s["state"] == "fail"
+		}
+		r.active = r.activeSeg || m["active"] == true
+		r.failed = r.failedSeg || m["state"] == "fail"
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+// first is the first logical row. Keep the prefix through the playhead
+// in a clipped, end-aligned box: when it wraps it gives up lines at the
+// top, without changing the height of the preview or scrolling its parent.
+type tspShellWindow struct {
+	first, through int
+	tail           bool
+	more           int
+	measuring      bool
+}
+
+func (w *tspShellWindow) follow(rows []tspShellRow, limit int, stream, running bool) {
+	if limit <= 0 || len(rows) == 0 {
+		*w = tspShellWindow{}
+		return
+	}
+	last := max(0, len(rows)-limit)
+	w.first = min(w.first, last)
+	w.through = min(max(w.through, w.first), w.first+min(limit, len(rows))-1)
+	if stream {
+		w.first, w.through, w.tail = last, len(rows)-1, true
+		return
+	}
+	for i, r := range rows {
+		if running && r.active || !running && r.failed {
+			if i < w.first {
+				w.first = i
+			} else if i >= w.first+limit {
+				w.first = i - limit + 1
+			}
+			w.through, w.tail = i, false
+			return
+		}
+	}
+	// Between steps (and on success), hold the previous window.
+}
+
 // tspShellDraw draws one shell node's rows.
 type tspShellDraw struct {
 	a       *App
 	k       *colors
-	v       tspShellView
+	v       *tspShellView
 	steps   bool
-	focus   map[string]bool
 	stream  bool
 	size    float32
+	h       float32
 	mono    string
 	gutterW float32
 	// hover is the step under the pointer in the last frame, whose
@@ -119,24 +195,25 @@ type tspShellDraw struct {
 
 // tspShell draws omp's shell node, as Tern does.
 func (a *App) tspShell(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *rex.Surface, n *rex.TSPNode) ui.Element {
-	pres, _ := n.Props["presentation"].(map[string]any)
-	v := tspShellOf(pres)
+	id := tspViewKey{sf.ID, sf.Image, n.ID}
+	if p.tspShells == nil {
+		p.tspShells = make(map[tspViewKey]*tspShellView)
+	}
+	v := p.tspShells[id]
+	if v == nil || v.node != n {
+		v = &tspShellView{node: n}
+		p.tspShells[id] = v
+	}
+	v.seen = a.drawn
 	inspector, _ := n.Props["inspector"].(bool)
 	steps, _ := n.Props["steps"].(bool)
 	stream, _ := n.Props["stream"].(bool)
 	cwd, _ := n.Props["cwd"].(string)
-	focus := map[string]bool{}
-	for _, f := range tspList(n.Props["focus"]) {
-		if s, ok := f.(string); ok {
-			focus[s] = true
-		}
-	}
-	id := fmt.Sprintf("%d/%s", sf.Image, n.ID)
 	size := a.tspCode(12)
 	d := &tspShellDraw{
-		a: a, k: k, v: v, steps: steps, focus: focus, stream: stream,
-		size: size, mono: a.tspLook().mono, gutterW: size*0.6 + 3,
-		hover: p.shellHover[id],
+		a: a, k: k, v: v, steps: steps, stream: stream,
+		size: size, h: float32(math.Ceil(float64(size * 1.45))), mono: a.tspLook().mono, gutterW: size*0.6 + 3,
+		hover: v.hover,
 		send: func(action string) {
 			a.tspSend(p, map[string]any{"ev": "action", "sf": sf.ID, "id": n.ID, "act": "shell-viz", "value": action})
 		},
@@ -151,20 +228,23 @@ func (a *App) tspShell(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *r
 			limit = int(l)
 		}
 	}
-	open := p.codeMore[id]
-	from, to, more := 0, len(v.rows), 0
-	if limit > 0 && len(v.rows) > limit {
-		more = len(v.rows) - limit
-		if !open {
-			switch at := d.activeRow(); {
-			case stream:
-				from = len(v.rows) - limit
-			case at >= 0:
-				from = min(max(at-limit/2, 0), len(v.rows)-limit)
+	if v.layers == nil || v.rev != n.Rev {
+		pres, _ := n.Props["presentation"].(map[string]any)
+		v.tspShellPresentation = tspShellOf(pres)
+		v.rev = n.Rev
+		clear(v.focus)
+		for _, f := range tspList(n.Props["focus"]) {
+			if s, ok := f.(string); ok {
+				if v.focus == nil {
+					v.focus = make(map[string]bool)
+				}
+				v.focus[s] = true
 			}
-			to = from + limit
 		}
+		v.visual.follow(v.rows, limit, stream, v.running || v.playing)
+		v.raw.follow(v.original, limit, stream, v.running || v.playing)
 	}
+	open := p.tspMore(sf, n)
 	fill, edge, py, px, radius := k.bgLow, k.cardBorder, float32(8), float32(10), float32(6)
 	lead := max(px-d.gutterW, 2)
 	switch {
@@ -191,11 +271,16 @@ func (a *App) tspShell(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *r
 				if cwd != "" {
 					ui.Text(c.Key("cwd"), cwd).Font(d.mono).FontSize(size).TextColor(k.textFaint).Margin(0, 0, 0, d.gutterW)
 				}
-				d.panes(c, from, to)
+				clamped := v.visual.more > 0 || v.raw.more > 0
+				d.panes(c, limit, open)
+				if clamped != (v.visual.more > 0 || v.raw.more > 0) {
+					a.tspResized(p, sf, n.ID)
+					c.Invalidate()
+				}
 			})
 			d.toolbar(c, inspector)
 		})
-		if more > 0 {
+		if more := max(v.visual.more, v.raw.more); more > 0 {
 			label := fmt.Sprintf("%d more lines", more)
 			if more == 1 {
 				label = "1 more line"
@@ -208,12 +293,7 @@ func (a *App) tspShell(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *r
 				btn.TextColor(k.text)
 			}
 			if btn.Clicked() {
-				if p.codeMore == nil {
-					p.codeMore = map[string]bool{}
-				}
-				p.codeMore[id] = !open
-				a.tspResized(p, sf, n.ID)
-				a.changed()
+				a.toggleTSPMore(c, p, sf, n)
 			}
 		}
 		if inspector {
@@ -221,100 +301,115 @@ func (a *App) tspShell(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *r
 		}
 	})
 	if d.hot != d.hover {
-		if p.shellHover == nil {
-			p.shellHover = map[string]string{}
-		}
-		p.shellHover[id] = d.hot
-		a.changed()
+		v.hover = d.hot
+		c.Invalidate()
 	}
 	return block
 }
 
-// activeRow is the index of the row holding the running step, -1 for
-// none.
-func (d *tspShellDraw) activeRow() int {
-	if !d.v.running {
-		return -1
-	}
-	for i, r := range d.v.rows {
-		if b, _ := r["active"].(bool); b {
-			return i
-		}
-	}
-	return -1
-}
-
-// panes draws the rows from..to: the Pseudo view beside the original,
-// split, as Tern's (stacked where the pane is narrow), else alone.
-func (d *tspShellDraw) panes(c *ui.Context, from, to int) {
+// panes draws Pseudo beside Original (stacked where narrow), or alone.
+func (d *tspShellDraw) panes(c *ui.Context, limit int, open bool) {
 	if !d.v.split || d.v.view == "raw" {
-		d.rows(c.Key("visual"), d.v.rows, from, to, true)
+		d.rows(c.Key("visual"), d.v.rows, &d.v.visual, limit, open, true)
 		return
 	}
 	ui.Row(c.Key("split")).FillWidth().Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
-		pane := func(name, title string, rows []map[string]any, visual bool) {
+		pane := func(name, title string, rows []tspShellRow, w *tspShellWindow, visual bool) {
 			col := ui.Column(c.Key(name)).Grow(1).Basis(280).MinWidth(0)
 			if !visual {
 				col.Padding(0, 12, 0, 0).BorderWidth(0, 1, 0, 0).BorderColor(d.k.text.Alpha(0.08))
 			}
 			col.Children(func() {
 				ui.Text(c.Key("title"), title).FontSize(d.a.tspText(10.5)).FontWeight(500).TextColor(d.k.textFaint).Margin(0, 0, 2, d.gutterW).Unselectable()
-				d.rows(c.Key("rows"), rows, from, min(to, len(rows)), visual)
+				d.rows(c.Key("rows"), rows, w, limit, open, visual)
 			})
 		}
-		pane("original", "Original", d.v.original, false)
-		pane("visual", "Pseudo", d.v.rows, true)
+		pane("original", "Original", d.v.original, &d.v.raw, false)
+		pane("visual", "Pseudo", d.v.rows, &d.v.visual, true)
 	})
 }
 
-func (d *tspShellDraw) rows(c *ui.Context, rows []map[string]any, from, to int, visual bool) {
-	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		for i := from; i < to && i < len(rows); i++ {
-			d.row(c.Key(i), rows[i], visual && i == len(rows)-1)
+func (d *tspShellDraw) rows(c *ui.Context, rows []tspShellRow, w *tspShellWindow, limit int, open, visual bool) {
+	view := ui.Column(c).FillWidth().MinWidth(0)
+	folded := limit > 0 && !open
+	height := float32(limit) * d.h
+	if folded {
+		view.MaxHeight(height).Clip()
+	}
+	drawn, measuring := 0, false
+	draw := func(first, end int) {
+		for i := first; i < end; i++ {
+			row := d.row(c.Key(i), &rows[i], visual && i == len(rows)-1)
+			if limit > 0 && len(rows) <= limit {
+				h := row.LayoutBounds().H
+				measuring = measuring || h == 0
+				drawn += max(1, int(math.Round(float64(h/d.h))))
+			}
 		}
+	}
+	view.Children(func() {
+		if !folded || len(rows) == 0 {
+			draw(0, len(rows))
+			return
+		}
+		// Reverse a single unshrinking child, not the rows themselves.
+		// The write head stays on the last wrapped line. For execution
+		// reserve the active row first, even if it fills the whole view.
+		ui.Column(c.Key("prefix")).FillWidth().MaxHeight(height).Shrink(0).Clip().Children(func() {
+			end := w.through
+			if w.tail {
+				end++
+			}
+			ui.Column(c.Key("before")).FillWidth().MinHeight(0).Shrink(1).Clip().Reverse().Children(func() {
+				ui.Column(c.Key("rows")).FillWidth().Shrink(0).Children(func() { draw(w.first, end) })
+			})
+			if !w.tail {
+				draw(w.through, w.through+1)
+			}
+		})
+		draw(w.through+1, min(len(rows), w.first+limit))
 	})
+	if measuring {
+		// While the measured rows change parents (expand or a step),
+		// keep any existing control until the new layout is available.
+		if !w.measuring {
+			c.Invalidate()
+		}
+	} else if limit > 0 {
+		w.more = max(0, len(rows)-limit, drawn-limit)
+	}
+	w.measuring = measuring
 }
 
 // row draws one presentation row: its gutter mark, its effects, its
 // segments indented by its depth, its meta and its variables' values.
-func (d *tspShellDraw) row(c *ui.Context, r map[string]any, last bool) {
-	k, v := d.k, d.v
+func (d *tspShellDraw) row(c *ui.Context, row *tspShellRow, last bool) ui.Element {
+	k, v, r := d.k, d.v, row.props
 	role, _ := r["role"].(string)
 	state, _ := r["state"].(string)
 	depth, _ := r["depth"].(float64)
 	node, _ := r["node"].(string)
-	rowActive, _ := r["active"].(bool)
-	segs := tspMaps(r["segments"])
-	failedInSegs, activeSeg, selected := false, false, v.selected != "" && node == v.selected
-	for _, s := range segs {
-		if st, _ := s["state"].(string); st == "fail" {
-			failedInSegs = true
-		}
-		if b, _ := s["active"].(bool); b {
-			activeSeg = true
-		}
-		if n, _ := s["node"].(string); v.selected != "" && n == v.selected {
-			selected = true
-		}
-	}
+	selected := v.selected != "" && (node == v.selected || slices.ContainsFunc(row.segments, func(s map[string]any) bool {
+		return s["node"] == v.selected
+	}))
 	scope := role == "head" || role == "mid" || role == "tail"
 	gutter, gutterCol := "", k.attention
 	switch {
-	case state == "fail" && !failedInSegs && !scope:
+	case state == "fail" && !row.failedSeg && !scope:
 		gutter = "×"
-	case v.running && activeSeg:
+	case v.running && row.activeSeg:
 		gutter, gutterCol = "▶", k.live
 	case selected:
 		gutter, gutterCol = "›", k.busy
 	}
-	muted := v.running && !rowActive
-	line := ui.Row(c).FillWidth().AlignItems(ui.Start).MinHeight(d.size * 1.45)
-	line.Children(func() {
+	muted := v.running && !row.active
+	line := ui.Row(c).FillWidth().AlignItems(ui.Start).MinHeight(d.h).FixedLineHeight(d.h).Shrink(0)
+	return line.Children(func() {
 		g := ui.Text(c.Key("g"), gutter).Font(d.mono).FontSize(d.size).TextColor(gutterCol).Width(d.gutterW).Shrink(0).Unselectable()
 		g.Padding(0, 3, 0, 0)
 		if v.layers["effects"] {
 			var glyphs, why []string
-			for _, e := range tspMaps(r["effects"]) {
+			for _, e := range row.effects {
 				glyph, _ := e["glyph"].(string)
 				label, _ := e["label"].(string)
 				reason, _ := e["why"].(string)
@@ -331,8 +426,8 @@ func (d *tspShellDraw) row(c *ui.Context, r map[string]any, last bool) {
 		// The text, then the variables' values after it, taking the room
 		// left, and the meta at the right end, as Tern's.
 		body := ui.RichText(c.Key("t")).Shrink(1).MinWidth(0).Padding(0, 0, 0, float32(2*depth)*d.size*0.6)
-		body.Children(func() { d.segments(c, r, segs, role, scope, rowActive, last) })
-		if notes := tspMaps(r["annotations"]); len(notes) > 0 {
+		body.Children(func() { d.segments(c, r, row.segments, role, scope, row.active, last) })
+		if notes := row.notes; len(notes) > 0 {
 			d.annotations(c, notes, muted)
 		} else {
 			ui.Box(c.Key("room")).Grow(1)
@@ -349,6 +444,8 @@ func (d *tspShellDraw) row(c *ui.Context, r map[string]any, last bool) {
 		}
 	})
 }
+
+var tspShellSpaces = strings.NewReplacer("\r", " ", "\n", " ", "\t", "    ")
 
 // segments draws a row's segments, each its own span: colored by its
 // semantic tokens, dimmed while another step runs or when skipped, bold
@@ -378,7 +475,7 @@ func (d *tspShellDraw) segments(c *ui.Context, r map[string]any, segs []map[stri
 		if full, _ := s["expanded"].(string); full != "" && node != "" && v.expanded[node] {
 			text = full
 		}
-		text = strings.NewReplacer("\r", " ", "\n", " ", "\t", "    ").Replace(text)
+		text = tspShellSpaces.Replace(text)
 		sp := ui.Span{Text: text, Font: d.mono, Size: d.size, Color: k.text}
 		semantic := false
 		for _, t := range tokens {
@@ -414,14 +511,14 @@ func (d *tspShellDraw) segments(c *ui.Context, r map[string]any, segs []map[stri
 		}
 		if d.steps && exec != "" {
 			switch {
-			case d.focus[exec] && d.hover == exec:
+			case v.focus[exec] && d.hover == exec:
 				sp.Background = k.busy.Alpha(0.17)
-			case d.focus[exec]:
+			case v.focus[exec]:
 				sp.Background = k.busy.Alpha(0.11)
 			case d.hover == exec:
 				sp.Background = k.text.Alpha(0.07)
 			}
-			if d.focus[exec] {
+			if v.focus[exec] {
 				sp.Underline, sp.DecorationColor = true, k.busy.Alpha(0.55)
 				if v.running && !active {
 					alpha = 0.8

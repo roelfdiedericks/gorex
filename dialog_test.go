@@ -14,16 +14,16 @@ func TestDialogNarrowAndWide(t *testing.T) {
 	view := func(c *ui.Context) {
 		open := true
 		k := &lightColors
-		dialog(c, k, &open, 560, 0, func(box ui.Element) {
-			box.Padding(18, 20).Gap(12)
-			formRow(c, k, "Destination", func() {
-				ui.TextInput(c, &dest).FillWidth().Label("destination field")
+		formDialog(c, k, &open, 560, dialogHeading{"server", "Add a host", c.Theme().Accent}, func() {
+			formGroup(c, k, "Connection", func() {
+				formRow(c, k, "Destination", func() {
+					ui.TextInput(c, &dest).FillWidth().Label("destination field")
+				})
 			})
-			dialogButtons(c, func() {
-				textButton(c, k, "Cancel")
-				textButton(c, k, "Save")
-				textButton(c, k, "Save and Connect")
-			})
+		}, func() {
+			ui.Button(c, "Cancel")
+			ui.Button(c, "Save")
+			ui.PrimaryButton(c, "Save and Connect")
 		})
 	}
 
@@ -50,6 +50,25 @@ func TestDialogNarrowAndWide(t *testing.T) {
 		}
 	})
 
+	t.Run("short", func(t *testing.T) {
+		a := &App{hostForm: &hostForm{}}
+		tt := ui.NewTester(func(c *ui.Context) { a.hostDialog(c, colorsOf(c)) }, 720, 350)
+		tt.Frame()
+		save, ok := tt.Find("Save and Connect")
+		if !ok || save.H == 0 || save.Y+save.H > 350 {
+			t.Fatalf("the action is clipped: %v", save)
+		}
+		tt.Move(350, 230)
+		tt.Scroll(350, 230, 0, 900)
+		tt.Frame()
+		if r, _ := tt.Find("Forward SSH agent"); r.H == 0 || r.Y+r.H > save.Y {
+			t.Errorf("the last control is not reachable above the actions: %v", r)
+		}
+		if r, _ := tt.Find("Save and Connect"); r.Y != save.Y {
+			t.Errorf("scrolling moved the actions from %v to %v", save, r)
+		}
+	})
+
 	t.Run("wide", func(t *testing.T) {
 		tt := ui.NewTester(view, 1000, 800)
 		tt.Image()
@@ -66,4 +85,30 @@ func TestDialogNarrowAndWide(t *testing.T) {
 			t.Errorf("the buttons are at y %v: the panel is not in the middle", mid)
 		}
 	})
+}
+
+// Protected imports add enough fields to overrun a small phone window.
+// Reaching the passphrase must not push Cancel or Import off the sheet.
+func TestDialogProtectedImport(t *testing.T) {
+	a := &App{keyForm: &keyForm{kind: "import"}}
+	a.keyForm.check.Protected = true
+	tt := ui.NewTester(func(c *ui.Context) { a.keyDialog(c, colorsOf(c)) }, 360, 480)
+	tt.Frame()
+	tt.Move(30, 96)
+	tt.Scroll(30, 96, 0, 900)
+	tt.Frame()
+	pass, ok := tt.Find("Passphrase")
+	if !ok || pass.H == 0 {
+		t.Fatal("can't reach the passphrase")
+	}
+	for _, label := range []string{"Cancel", "Import Key"} {
+		if r, ok := tt.Find(label); !ok || r.H == 0 || r.Y < pass.Y+pass.H || r.Y+r.H > 480 || r.X+r.W > 360 {
+			t.Errorf("%s is not visible below the passphrase: %v", label, r)
+		}
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.keyForm != nil {
+		t.Error("Escape did not dismiss the import")
+	}
 }

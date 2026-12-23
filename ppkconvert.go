@@ -186,42 +186,38 @@ func (a *App) newPPKForm(path string) *ppkForm {
 // ppkPanel draws what a PuTTY key file is for ssh, with what to do: to
 // convert it (its passphrase first, when it has one), or to use it as it
 // is; use takes the file ssh is to use. pad indents its lines, as the host
-// dialog's help.
+// dialog's help. In the standalone converter there is no host to update,
+// so use is nil.
 func (a *App) ppkPanel(c *ui.Context, k *colors, f *ppkForm, pad float32, use func(string)) {
-	text := func(s string, col ui.Color) {
-		ui.Text(c, s).FontSize(11.5).TextColor(col).LineHeight(1.35).Selectable()
-	}
-	ui.Column(c).Gap(6).Padding(0, 0, 0, pad).Children(func() {
+	ui.Column(c).Gap(10).Padding(0, 0, 0, pad).Children(func() {
 		switch {
 		case f.done != "":
-			text("Converted to "+f.done+" (plus its .pub file). ssh uses the converted key.", k.textFaint)
+			dialogNotice(c, k, "check", "Saved the converted key to "+f.done+" and its public key to "+f.done+".pub.", c.Theme().Success)
 			return
 		case f.info == nil:
-			text("Reading "+f.path+"…", k.textFaint)
+			dialogText(c, k, "Reading "+f.path+"…").Selectable()
 			return
 		}
 		switch f.info.kind {
 		case ppkInAgent:
-			text("PuTTY key "+f.path+" is already in "+f.info.agent+". ssh uses it from there, so there is nothing to convert.", k.textFaint)
+			dialogText(c, k, "The key "+f.path+" is already in "+f.info.agent+". SSH can use it without conversion.").Selectable()
 		case ppkPublicOnly:
-			text(f.path+" contains only a public key. ssh needs the private key, which is the .ppk file that PuTTYgen saved.", k.attention)
+			dialogNotice(c, k, "key-round", f.path+" contains only a public key. Choose the private .ppk file that PuTTYgen saved.", c.Theme().Warning)
 		case ppkOpenSSH:
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				text(f.path+" is already in ssh's format.", k.textFaint)
-				if textButton(c, k, "Use It").Clicked() {
-					use(f.path)
-				}
-			})
+			dialogText(c, k, f.path+" is already in OpenSSH format.").Selectable()
+			if use != nil && ui.Button(c, "Use It").AlignSelf(ui.Start).Clicked() {
+				use(f.path)
+			}
 		case ppkBad:
-			text("Can't use "+f.path+": "+f.info.err, k.attention)
+			formError(c, k, "Can't use "+f.path+": "+f.info.err)
 		case ppkConvert:
-			msg := "PuTTY key " + f.path + " isn't in ssh's format. GoRex can convert it and save it in your .ssh folder"
+			msg := "GoRex can convert " + f.path + " to OpenSSH format and save it in your .ssh folder"
 			if f.info.encrypted {
 				msg += ", with the same passphrase."
 			} else {
 				msg += "."
 			}
-			text(msg, k.textFaint)
+			dialogText(c, k, msg).Selectable()
 			convert := func() {
 				if f.busy || (f.info.encrypted && f.pass == "") {
 					return
@@ -236,7 +232,9 @@ func (a *App) ppkPanel(c *ui.Context, k *colors, f *ppkForm, pad float32, use fu
 							f.err = err.Error()
 						} else {
 							f.done, f.pass = out, ""
-							use(out)
+							if use != nil {
+								use(out)
+							}
 						}
 						a.changed()
 					}
@@ -247,9 +245,9 @@ func (a *App) ppkPanel(c *ui.Context, k *colors, f *ppkForm, pad float32, use fu
 					win.Update(set)
 				}()
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 				if f.info.encrypted {
-					in := ui.TextInput(c, &f.pass).Password().Width(220).FontSize(12.5).Placeholder("Key passphrase")
+					in := ui.TextInput(c, &f.pass).Label("Key passphrase").Password().Basis(180).Grow(1).MinWidth(0).FontSize(13).Placeholder("Key passphrase")
 					if in.Submitted() {
 						convert()
 					}
@@ -258,12 +256,12 @@ func (a *App) ppkPanel(c *ui.Context, k *colors, f *ppkForm, pad float32, use fu
 				if f.busy {
 					label = "Converting…"
 				}
-				if textButton(c, k, label).Clicked() {
+				if ui.PrimaryButton(c, label).Disabled(f.busy).Clicked() {
 					convert()
 				}
 			})
 			if f.err != "" {
-				text("Can't convert the key: "+f.err, ui.Hex("#ef4444"))
+				formError(c, k, "Can't convert the key: "+f.err)
 			}
 		}
 	})
@@ -276,20 +274,17 @@ func (a *App) convertKeyDialog(c *ui.Context, k *colors) {
 		return
 	}
 	open := true
-	dialog(c, k, &open, 560, 0, func(box ui.Element) {
-		box.Padding(18, 20).Gap(12)
-		ui.Text(c, "Convert a PuTTY key").FontSize(14).FontWeight(700).TextColor(k.text)
-		a.ppkPanel(c, k, f, 0, func(string) {})
-		dialogButtons(c, func() {
-			ui.Box(c).Grow(1)
-			label := "Cancel"
-			if f.done != "" || (f.info != nil && f.info.kind != ppkConvert) {
-				label = "Done"
-			}
-			if textButton(c, k, label).Clicked() {
-				a.convertKey = nil
-			}
-		})
+	head := dialogHeading{"key-round", "Convert a PuTTY key", c.Theme().Accent}
+	formDialog(c, k, &open, 560, head, func() {
+		prefsCard(c, k).Padding(14).Children(func() { a.ppkPanel(c, k, f, 0, nil) })
+	}, func() {
+		label := "Cancel"
+		if f.done != "" || (f.info != nil && f.info.kind != ppkConvert) {
+			label = "Done"
+		}
+		if ui.Button(c, label).Clicked() {
+			a.convertKey = nil
+		}
 	})
 	if !open {
 		a.convertKey = nil

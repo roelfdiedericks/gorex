@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"math"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -24,8 +23,8 @@ import (
 // the window measures and tells the server, whose anchor then takes
 // that many rows; closed with keep, it stays drawn there, in the rows it
 // had. The kinds drawn are those the server's hello reply names
-// (internal/rex tspKinds); a node of another kind draws nothing, as the
-// program was told, and falls back itself. A click on a node that has a
+// (internal/rex tspKinds); unknown kinds preserve readable children or
+// plain alternative text. A click on a node that has a
 // click action goes to the program as an action event.
 
 // surfaces draws the pane's surfaces over its terminal, in the box the
@@ -73,7 +72,15 @@ func (a *App) surfaces(c *ui.Context, k *colors, t *Tab, p *Pane) {
 				pl.Row -= up
 				pl.Rect.Y -= pl.Rect.H / float32(max(pl.Rows, 1)) * float32(up)
 				a.inlineSurface(c, k, t, p, sf, pl, true)
+			default:
+				// The mirror can lead terminal output by several frames.
+				// The placement arriving will cause the next draw.
+				continue
 			}
+		}
+		// A hidden or non-field target must not steal focus later.
+		if f := p.tspFocus; f.node != nil && f.key.sf == sf.ID && f.key.image == sf.Image {
+			p.tspFocus = tspFieldFocus{}
 		}
 	}
 	a.tspPal = nil
@@ -134,9 +141,11 @@ func (a *App) tspJump(c *ui.Context, k *colors, p *Pane) {
 		}
 		b := pill.Bounds()
 		ev.X, ev.Y = ev.X+b.X-view.X, ev.Y+b.Y-view.Y
+		p.tspNavigate()
 		return term.Scroll(ev)
 	})
 	if pill.Clicked() {
+		p.tspNavigate()
 		term.ScrollToBottom()
 		a.services.Invalidate()
 	}
@@ -167,8 +176,7 @@ func (a *App) screenSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 					a.tspNode(c, k, t, p, sf, ch)
 					continue
 				}
-				card := ui.Column(c.Key("bar-"+ch.ID)).FillWidth().Padding(8, 14).Radius(10).
-					Background(k.panel).Border(1, k.panelBorder)
+				card := floatingPanel(c, k, ui.Column(c.Key("bar-"+ch.ID)), true).FillWidth().Padding(8, 14)
 				card.Children(func() { a.tspNode(c, k, t, p, sf, ch) })
 				if card.Pressed() {
 					a.surfacePressed(t, p)
@@ -198,7 +206,8 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 	docked := !sf.Closed && tspDocked(sf)
 	// A live surface with a dock reaches the pane's bottom whatever rows
 	// it has: it shows while its anchor is above the view's end.
-	rows := max(sf.Rows+sf.Dock, p.surfaceRows[sf.ID].rows+p.surfaceRows[sf.ID].dock, 1) + sf.Spare
+	v := p.viewport(sf)
+	rows := max(sf.Rows+sf.Dock, v.report.want.rows+v.report.want.dock, 1) + sf.Spare
 	if pl.Row >= screenRows || !docked && pl.Row+rows <= 0 {
 		// Scrolled above a live surface's start, its dock stays pinned
 		// at the pane's bottom, as Tern's composer does: the user types,
@@ -222,11 +231,18 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 	// A surface settling after a change of the pane's width is laid out
 	// from its end, as one cut, while what is far above the view keeps
 	// the heights measured before (tsp_cull.go).
-	settle := a.settling(p, sf)
+	settle := &v.settle
+	if settle.w > 0 && p.hostBounds.W > 0 && (p.hostBounds.W != settle.w || p.hostBounds.H != settle.h) {
+		v.reflow = v.reading
+	}
+	a.settling(p, settle)
+	if !settle.on {
+		v.reflow = false
+	}
 	if !docked {
 		settle.synced = true
 	}
-	cut := headless || most > 0 && p.tspNeed[sf.Image] > most || docked && settle.on
+	cut := headless || most > 0 && v.need > most || docked && settle.on
 	// A live surface with a dock ends above its dock, as Tern's transcript
 	// ends above its composer: it is laid out up from its end. With the
 	// view at the terminal's end, that is the pane's bottom, whatever rows
@@ -244,9 +260,18 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 	// Content that needs fewer rows than the screen has under its anchor
 	// starts at the anchor.
 	fromEnd := cut || docked
-	atEnd := docked && p.term.AtBottom()
-	top, held := p.tspTop[sf.Image]
-	held = held && docked && !atEnd
+	// Placements and AtBottom describe the last paint. The viewport
+	// itself can already have left the tail on this input event.
+	lines := 0
+	if docked {
+		lines = p.term.LinesBelow()
+	}
+	paintedEnd := docked && p.term.AtBottom()
+	atEnd := paintedEnd && lines == 0 && !v.reflow
+	held := v.placed && docked && !atEnd
+	if !held {
+		v.correction = 0
+	}
 	box := ui.Box(c.Key(fmt.Sprintf("tsp-%d", sf.Image))).Absolute().Left(pl.Rect.X).Top(pl.Rect.Y).Right(p.term.ScrollbarStrip()).Background(k.bgBottom).Font(a.tspLook().font)
 	// A live surface with a dock reaches the screen's last row, under its
 	// rows, where the cursor stays (rex.tspTracker.padding).
@@ -302,11 +327,12 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 			return false
 		}
 		ev.X, ev.Y = ev.X+at.X, ev.Y+at.Y
+		p.tspNavigate()
 		return term.Scroll(ev)
 	})
 	a.tspOverlays = a.tspOverlays[:0]
 	a.tspDock = nil
-	var content ui.Element
+	var content, end ui.Element
 	box.Children(func() {
 		if !fromEnd {
 			// The content hangs from the box's top, where its nodes
@@ -320,48 +346,76 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 		// content that fits starts at the top. Held, it is placed by
 		// the node at the top of the view, or without one in view, at
 		// the top it had in the last frame.
-		end := ui.Box(c.Key("end")).Absolute().Left(8).Right(8)
-		if !held {
-			end.Bottom(4 + below)
-		}
-		if fill > 0 {
-			end.MinHeight(fill)
-		}
+		end = ui.Box(c.Key("end")).Absolute().Left(8).Right(8)
 		// Its nodes are measured from its top, which is where its
 		// bottom is less its height: the box's top moves with the
 		// anchor and the rows the server gives, which leave the
 		// content's end where it is, so offsets from the box's top go
 		// stale, and the nodes culled by them stayed culled, the view
 		// blank, as when a resumed session took its rows at once.
-		last := end.Bounds()
-		if b := box.Bounds(); docked && last.H > 0 && b.H > 0 {
-			top = last.Y - b.Y
-			if p.tspTop == nil {
-				p.tspTop = map[uint32]float32{}
-			}
-			p.tspTop[sf.Image] = top
+		last, b := end.LayoutBounds(), box.LayoutBounds()
+		view := p.hostBounds
+		marker := view.Y + pl.Rect.Y
+		if docked && last.H > 0 && b.H > 0 {
+			base := b.Y
 			if held {
-				a.tspHeld = tspHolding{on: true, line: max(p.hostBounds.Y, b.Y), box: b.Y}
+				base = v.readingBox(paintedEnd, b.Y, marker)
+				a.tspHeld = tspHolding{on: true, line: max(view.Y, b.Y), box: base, screen: view.H}
 			}
+			v.top, v.placed = last.Y-base, true
 		}
 		a.startCulling(p, sf, settle, last.Y, func(view ui.Rect) float32 {
 			if held {
-				return view.Y + pl.Rect.Y + top
+				return view.Y + pl.Rect.Y + v.top
 			}
 			bottom := view.Y + view.H
 			if boxH >= 0 {
 				bottom = view.Y + pl.Rect.Y + boxH
 			}
-			return bottom - 4 - below - last.H
+			return bottom - 4 - below - p.dockH[sf.Image] - last.H
 		})
-		end.Children(func() { content = a.surfaceContent(c, k, t, p, sf, !sf.Closed) })
+		end.Children(func() { content = a.surfaceContent(c, k, t, p, sf, !sf.Closed).Shrink(0) })
 		if held {
-			end.Top(top)
+			inset := 4 + below + p.dockH[sf.Image]
+			bottom := view.Y + view.H - inset
+			// A surviving line wins. If the whole block disappeared,
+			// keep the last origin only as far as the new content goes.
+			// The unshrunk column still measures and draws past the end.
 			if a.tspHeld.found {
-				end.HoldTop(a.tspHeld.at)
+				end.Top(v.top).HoldTop(a.tspHeld.at)
+			} else if room := bottom - marker - v.top; room > 0 {
+				end.Bottom(inset).MaxHeight(room)
+			} else {
+				end.Top(v.top)
+			}
+			// Only correct a resting, synchronized terminal, never an
+			// in-flight wheel glide, a pending echo or a user jump.
+			reset := v.reflow && paintedEnd && lines == 0
+			still := v.reading && !settle.on && settle.left == 0 && !paintedEnd && b.Y == marker && lines > 0 &&
+				sf.Spare > 0 && pl.Row+sf.Rows+sf.Dock+sf.Spare == lines+screenRows-1
+			if cell > 0 && (reset || still) {
+				prev := content.LayoutBounds()
+				if prev.H > 0 {
+					v.matchDistance(p, prev.Y+prev.H-bottom, cell, lines)
+				}
+				v.reflow = false
 			}
 		}
+		v.reading = held
 		a.tspHeld = tspHolding{}
+		if docked {
+			// A last, solitary update also needs a frame to consume its
+			// measurement. Don't keep repainting a stationary transcript.
+			h, services := content.LayoutBounds().H, c.Services()
+			content.Draw(func(_ *ui.Painter, r ui.Rect) {
+				if r.H != h {
+					services.Invalidate()
+				}
+			})
+			if tspLayoutLog != nil {
+				a.traceTranscript(content, held, atEnd, sf.Image, p.mirror.Version(), pl.Rect.Y)
+			}
+		}
 	})
 	a.endCulling(p, settle)
 	if box.Pressed() {
@@ -374,17 +428,30 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 	if dock := a.tspDock; dock != nil {
 		a.surfaceDock(c, k, t, p, sf, dock, pl.Rect.X)
 	}
+	// The dock is a sibling, not part of the measured transcript. Use
+	// both sizes from the same layout. Only the viewport gets a moving
+	// limit; neither measurement includes it or the terminal's padding.
+	dockH := float32(0)
+	if docked {
+		dockH = p.dockH[sf.Image]
+	}
+	ch := content.LayoutBounds().H
+	reflow := settle.on && a.drawn <= settle.at+2 || settle.left > 0
+	if fromEnd && !held {
+		end.Bottom(4 + below + dockH)
+		if fill > dockH {
+			end.MinHeight(fill - dockH)
+		}
+		if atEnd && !reflow && a.tspMotion() && is(a.eff.Appearance.SmoothScroll) {
+			v.follow(c, end, end.LayoutBounds().H, ch, p.hostBounds.H)
+		}
+	}
 	a.surfaceOverlays(c, k, t, p, sf)
 	if cell <= 0 {
 		return
 	}
-	// The rows the content takes, the box's padding included, and those
-	// of the dock's space under it, which the server pads while the
-	// surface is live and leaves when it is kept. A kept surface's box
-	// is cut to its rows: its content measured taller is told once, for
-	// the rows it lacks (rex.tspTracker.resize), from its second kept
-	// frame on, the bounds being the last frame's, the live layout's
-	// with the dock's space on the first.
+	// A kept surface can grow once. Don't spend that measurement
+	// on the last live layout before the composer was detached.
 	if sf.Closed {
 		if p.keptFrames == nil {
 			p.keptFrames = map[uint32]int{}
@@ -394,52 +461,26 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 			return
 		}
 	}
-	dockH := float32(0)
-	if docked {
-		dockH = p.dockH[sf.Image]
-	}
-	// Measured once laid out, with its dock: a frame that built the
-	// surface first has no bounds yet, which would tell it a row.
-	if ch := content.Bounds().H; ch == 0 || docked && dockH == 0 {
+	if ch <= 0 || docked && (dockH <= 0 || reflow && settle.on) {
 		return
 	}
 	if docked && tspLayoutLog != nil {
-		a.logSurfaceLayout(p, sf, pl, screenRows, cut, dockH, content.Bounds().H, box.Bounds())
+		a.logSurfaceLayout(p, sf, pl, screenRows, cut, dockH, ch, box.Bounds())
 	}
-	if h := content.Bounds().H + 8 - dockH; h > 0 {
-		size := tspSize{int(math.Ceil(float64(h/cell - 0.01))), int(math.Ceil(float64(dockH/cell - 0.01)))}
-		if p.tspNeed == nil {
-			p.tspNeed = map[uint32]int{}
-		}
-		p.tspNeed[sf.Image] = size.rows
-		if most > 0 {
-			size.rows = min(size.rows, most)
-		}
-		if docked {
-			settle.synced = size.rows == sf.Rows && size.dock == sf.Dock
-		}
-		if sf.Closed && size.rows <= sf.Rows {
-			return
-		}
-		if st := p.tray[sf.Image]; docked && st != nil && (st.moving || st.rowMoving) {
-			// The dock grows or shrinks with the tray's row or its peek:
-			// the space under the content follows it here, frame by
-			// frame, and the program hears of the dock's rows once it
-			// settles.
-			return
-		}
-		if size.rows > 0 && (size.rows != sf.Rows || size.dock != sf.Dock) && size != p.surfaceRows[sf.ID] {
-			if p.surfaceRows == nil {
-				p.surfaceRows = map[string]tspSize{}
-			}
-			p.surfaceRows[sf.ID] = size
-			stream, id := p.stream, sf.ID
-			go stream.TSPSize(id, size.rows, size.dock)
-			if docked && tspLayoutLog != nil {
-				tspLayoutLog.Printf("f=%d %s sent TSPSize rows=%d dock=%d (had rows=%d dock=%d)", a.drawn, sf.ID, size.rows, size.dock, sf.Rows, sf.Dock)
-			}
-		}
+	size, need := tspMeasuredSize(ch, dockH, cell, sf.Most)
+	v.need = need
+	mirror := tspSize{sf.Rows, sf.Dock}
+	if docked {
+		settle.synced = size == mirror
 	}
+	if sf.Closed && size.rows <= sf.Rows {
+		return
+	}
+	if st := p.tray[sf.Image]; docked && st != nil && (st.moving || st.rowMoving) {
+		// Report the final tray height, not each animation step.
+		return
+	}
+	a.reportRows(p, v, sf.Image, size, mirror)
 }
 
 // tspHolding finds, as a held surface's content is built, the node it is
@@ -451,9 +492,9 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 // as it was in the last frame: as the terminal scrolls, the box and the
 // node move with it, and what changes above the node moves what is above.
 type tspHolding struct {
-	on, found bool
-	line, box float32
-	at        float32
+	on, found  bool
+	line, box  float32
+	at, screen float32
 }
 
 // tspHold takes el, the element of a node just drawn, as the node the
@@ -464,10 +505,17 @@ func (a *App) tspHold(el ui.Element) {
 	if !h.on || h.found || a.tspPinned {
 		return
 	}
-	if b := el.Bounds(); b.H > 0 && b.Y+b.H > h.line {
-		h.found, h.at = true, b.Y-h.box
-		el.HoldHere()
+	b := el.LayoutBounds()
+	if b.H <= 0 || b.Y+b.H <= h.line {
+		return
 	}
+	// After a tool folds, its outer column may be the only survivor.
+	// Its top, many screens away, is not a visible reading position.
+	if h.screen > 0 && (b.Y < h.line-h.screen || b.Y >= h.line+h.screen) {
+		return
+	}
+	h.found, h.at = true, b.Y-h.box
+	el.HoldHere()
 }
 
 // tspSize is what a window measures a live inline surface to need: the
@@ -487,22 +535,7 @@ func (a *App) composerShadow(card, anim ui.Element, p *Pane) {
 		busy = 1
 	}
 	b := anim.AnimateTo("shadow-busy", busy, ui.Animation{Duration: 300 * time.Millisecond})
-	edge, contact, near, drop := float32(0.60), float32(0.35), float32(0.30), float32(0.55)
-	top, side, bottom := float32(0.04), float32(0.025), float32(0.03)
-	if !a.dark {
-		edge, contact, near, drop = 0.17, 0.015, 0.025, 0.09
-		top, side, bottom = 0.95, 0.30, 0.55
-	}
-	dark, wide := 1+0.6*b, 1+0.25*b
-	black := func(alpha float32) ui.Color { return ui.RGBA(0, 0, 0, min(alpha, 1)) }
-	white := func(alpha float32) ui.Color { return ui.RGBA(255, 255, 255, alpha) }
-	card.Shadow(0, 0, 0, 0.5, black(edge)).
-		Shadow(0, 1, 2*wide, 0, black(contact*dark)).
-		Shadow(0, 3, 8*wide, 0, black(near*dark)).
-		Shadow(0, 8, 21*wide, -7, black(drop*dark)).
-		InsetShadow(0, 0, 0, 1, white(side)).
-		InsetShadow(0, 1, 0, 0, white(top)).
-		InsetShadow(0, -1, 0, 0, white(bottom))
+	panelShadow(card, a.dark, true, b)
 }
 
 // tspDocked reports whether a surface has a dock region, as the server
@@ -524,9 +557,8 @@ func tspDockRegion(sf *rex.Surface) *rex.TSPNode {
 
 // surfaceDock draws a live surface's dock region (a program's composer
 // and status bar) pinned to the bottom of the pane, where the user
-// types whatever part of the output they look at; the surface keeps a
-// space as tall in its place, so that at the bottom the dock is where
-// it would be. As Tern draws it, it floats over the output: centered,
+// types whatever part of the output they look at. At the bottom, the
+// transcript ends above the dock. It floats over the output: centered,
 // no wider than the OMP settings' composer width. Scrolled back, the
 // output under the dock's strip shows blurred (dockBand), the dock's own
 // cards solid over it.
@@ -549,12 +581,19 @@ func (a *App) surfaceDock(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Sur
 		if ev.Kind != ui.InputScroll {
 			return false
 		}
+		p.tspNavigate()
 		return term.Scroll(ev)
 	})
 	if inner.Pressed() {
 		a.surfacePressed(t, p)
 	}
-	if h := pinned.Bounds().H - tspDockPadTop - tspDockPadBottom; h > 0 && h != p.dockH[sf.Image] {
+	prev, services := pinned.LayoutBounds().H, c.Services()
+	pinned.Draw(func(_ *ui.Painter, r ui.Rect) {
+		if r.H != prev {
+			services.Invalidate()
+		}
+	})
+	if h := prev - tspDockPadTop - tspDockPadBottom; h > 0 && h != p.dockH[sf.Image] {
 		if p.dockH == nil {
 			p.dockH = map[uint32]float32{}
 		}
@@ -652,10 +691,20 @@ func (a *App) tspComposer(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *
 		if !a.dark {
 			raised = k.bgBottom.Mix(ui.RGB(255, 255, 255), 0.7)
 		}
-		cardEl := ui.Column(c).FillWidth().Radius(tspComposerR).Background(raised)
+		// Keep the focused editor when the tray tab above it turns into
+		// dots, including at the end of the closing animation.
+		cardEl := ui.Column(c.Key("composer-card")).FillWidth().Radius(tspComposerR).Background(raised)
 		a.composerShadow(cardEl, col, p)
 		cardEl.Children(func() {
-			ui.Column(c).Gap(10).FillWidth().Radius(tspComposerR).Padding(16, 16, 14, 16).Children(func() {
+			body := ui.Column(c).Gap(10).FillWidth().Radius(tspComposerR).Padding(16, 16, 14, 16)
+			if n.Props["role"] == "omp.editor.ask" {
+				if h := p.hostBounds.H; h > 0 {
+					body.MaxHeight(max(0, h-tspDockPadTop-tspDockPadBottom))
+				}
+				body.Children(func() { a.tspAsk(c, k, t, p, sf, rest) })
+				return
+			}
+			body.Children(func() {
 				// While the tray's row shows, its lit card and MAIN tell
 				// what is viewed and lead back: the Viewing line hides,
 				// as Tern's.
@@ -872,6 +921,7 @@ func (a *App) tspSubmit(c *ui.Context, key *ui.Context, k *colors, n *rex.TSPNod
 // under the composer. A stop with the composer empty leaves the view.
 func (a *App) tspSent(p *Pane, el ui.Element) {
 	if el.Clicked() && !p.composerEmpty {
+		p.tspNavigate()
 		p.term.ScrollToBottom()
 	}
 }
@@ -1046,7 +1096,8 @@ func (a *App) tspChecklistPill(c *ui.Context, key *ui.Context, k *colors, p *Pan
 	if pill.Clicked() {
 		*open = !*open
 	}
-	ui.Popover(c, pill, open, func() {
+	ui.PopoverBase(c, pill, open, func(panel ui.Element) {
+		floatingPanel(c, k, panel, true).Clip()
 		ui.Scroll(c).MaxHeight(420).Width(420).Padding(10, 12).Children(func() {
 			a.tspChecklist(c, c.Key("plan"), k, n, phases)
 		})
@@ -1059,7 +1110,7 @@ func (a *App) tspChecklistPill(c *ui.Context, key *ui.Context, k *colors, p *Pan
 // placeholders a program keeps (omp's dock has one per HUD). It takes no
 // room, nor the gap beside it.
 func tspBlank(n *rex.TSPNode) bool {
-	if n.Kind != "col" && n.Kind != "row" {
+	if n.Kind != "col" && n.Kind != "row" || n.Props["role"] == "omp.tape" {
 		return false
 	}
 	if _, ok := n.Props["actions"]; ok {
@@ -1103,7 +1154,9 @@ func (a *App) surfaceContent(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.
 					a.tspDock = region
 					if sf.Mode != "screen" {
 						// A screen draws its dock under its scroll.
-						ui.Box(c.Key("dock-space")).Height(p.dockH[sf.Image])
+						// Keep the region gap. The dock's height is an
+						// inset of the viewport, not of this column.
+						ui.Box(c.Key("dock-space")).Height(0)
 					}
 					continue
 				}
@@ -1111,13 +1164,13 @@ func (a *App) surfaceContent(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.
 			a.tspNode(c, k, t, p, sf, region)
 		}
 	})
-	if content.Shortcut(0, ui.KeyEscape) {
+	if p.tspTapeModal == nil && content.Shortcut(0, ui.KeyEscape) {
 		a.surfacePressed(t, p)
-		if !sf.Closed && !a.trayEscape(p, sf) {
+		if !sf.Closed && !a.tspConfirmKey(p, 0, ui.KeyEscape) && !a.trayEscape(p, sf) {
 			p.term.SendKey(0, ui.KeyEscape, "")
 		}
 	}
-	if sf.Image != 0 {
+	if sf.Image != 0 && p.tspTapeModal == nil {
 		for key, by := range tspPageKeys {
 			if content.Shortcut(0, key) {
 				a.scrollTerm(p, by)
@@ -1170,7 +1223,7 @@ func (a *App) tspRevealing(c *ui.Context, p *Pane, sf *rex.Surface, id string, h
 // tspNode draws a node and its children, and returns its element: none
 // for a node drawn elsewhere (an overlay) or not at all.
 func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) (el ui.Element) {
-	if a.tspTaken[n.ID] && !a.tspWorkDraw {
+	if n == a.tspFooter || a.tspTaken[n.ID] && !a.tspWorkDraw {
 		// A thought section of a reply that its run of work draws.
 		return
 	}
@@ -1198,12 +1251,23 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 	children := func() { a.tspChildren(c, k, t, p, sf, n) }
 	// A node with a click action is a control: its text is not
 	// selectable, so that a click on it reaches the node.
+	wasHead, clickable := a.tspHead, true
 	if actions, ok := n.Props["actions"].(map[string]any); ok && actions["click"] != nil && !a.tspHead {
 		a.tspHead = true
 		defer func() { a.tspHead = false }()
 	}
 	switch n.Kind {
 	case "col":
+		if role == "omp.tape" {
+			el = a.tspTape(c, key, k, t, p, sf, n)
+			clickable = false
+			break
+		}
+		if role == "omp.hud.jobs" {
+			el = a.tspJobs(c, key, k, t, p, sf, n)
+			clickable = false
+			break
+		}
 		if a.tspPinned && strings.HasPrefix(role, "omp.editor") {
 			el = a.tspComposer(c, key, k, t, p, sf, n)
 			break
@@ -1262,6 +1326,11 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		}
 		col := ui.Column(key).Gap(a.tspGap(8))
 		switch {
+		case a.tspReview != nil && a.tspReview.path[n]:
+			col.Grow(1).MinHeight(0).MinWidth(0)
+			if !inRow {
+				col.FillWidth()
+			}
 		case a.tspPinned && role == "omp.hud.status":
 			// The working rows, beside the todo HUD on their line.
 			col.Grow(1).MinWidth(0)
@@ -1338,6 +1407,9 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			}
 		}
 		row := ui.Row(key).Gap(8).AlignItems(tspRowAlign(n))
+		if a.tspReview != nil && a.tspReview.path[n] {
+			row.Grow(1).MinHeight(0).AlignItems(ui.Stretch)
+		}
 		if s := a.tspSheet; s != nil && s.row == n.ID {
 			// A sheet's row of panes fills it, each pane as tall.
 			row.Grow(1).MinHeight(0).AlignItems(ui.Stretch)
@@ -1428,6 +1500,10 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			if row.Hovered() {
 				row.Background(k.hover)
 			}
+		case role == "omp.ask.head":
+			row.FillWidth().MinWidth(0).Shrink(0)
+		case role == "omp.overlay.hints" && a.tspInOverlay:
+			row.MinWidth(0).Grow(1).Shrink(1).Wrap()
 		case role == "omp.actions" && a.tspSheet != nil:
 			// A sheet's actions, under a line across it.
 			row.FillWidth().Padding(10, 18).BorderWidth(1, 0, 0, 0).BorderColor(k.panelBorder)
@@ -1493,6 +1569,11 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			break
 		}
 		switch role {
+		case "omp.tool.file", "omp.tool.chip", "omp.tool.diagnostic":
+			outer := a.tspRowFile
+			a.tspRowFile = tspFileRow(n, a.tspToolBody)
+			el = row.Children(children)
+			a.tspRowFile = outer
 		case "omp.tray.glance":
 			el = row.Children(func() {
 				for i, ch := range n.Children {
@@ -1681,7 +1762,15 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 					a.tspNode(c, k, t, p, sf, head)
 					a.tspHead = false
 				} else if hd := n.Props["head"]; hd != nil {
-					a.tspRich(c, k, hd, 13, true)
+					if f := tspSectionFile(n, a.tspToolBody); f.path != "" {
+						link := ui.Text(c.Key("file"), f.label).Font(a.tspLook().mono).FontSize(a.tspText(13)).Bold().SingleLine().Shrink(1).MinWidth(0)
+						a.tspFileText(link, k, p, f.path, f.marks)
+						if spans, _ := hd.([]any); len(spans) > 1 {
+							a.tspRich(c, k, spans[1:], 13, true).Shrink(0)
+						}
+					} else {
+						a.tspRich(c, k, hd, 13, true)
+					}
 				}
 			})
 			a.tspFoldHead(h, p, sf, n, collapsed)
@@ -1709,12 +1798,31 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		}
 		truncate, _ := n.Props["truncate"].(string)
 		spans, isSpans := n.Props["spans"].([]any)
-		if isSpans && (truncate == "middle" || truncate == "start") {
-			// Cut where the program says: the ends a link needs stay
-			// in sight. Text drawn so can't be selected; its link's
-			// context menu copies it.
+		cut := truncate == "middle" || truncate == "start"
+		if isSpans && (cut || a.tspRowFile.node == n && a.tspRowFile.path != "") {
 			sp, hrefs := a.tspSpans(k, spans, 13, false)
-			el = a.tspCutText(c, sp, hrefs, truncate)
+			f := a.tspRowFile
+			if f.node != n {
+				f = tspToolFile{}
+				// A tool's labelled output file (e.g. Full output: …).
+				if a.tspToolBody != nil {
+					for i, raw := range spans {
+						m, _ := raw.(map[string]any)
+						if m["s"] == "path" && hrefs[i] == "" {
+							f = tspToolFile{node: n, tool: a.tspToolBody, span: i, label: sp[i].Text, path: tspToolPath(sp[i].Text)}
+							break
+						}
+					}
+				}
+			}
+			if cut {
+				el = a.tspCutText(c, k, p, sp, hrefs, truncate, f)
+			} else {
+				el = ui.RichText(c).SingleLine().Label(sp[f.span].Text)
+				sp[f.span].Color, sp[f.span].Underline = k.busy, el.Hovered()
+				el.Children(func() { ui.RichText(c, sp...) })
+				a.fileLink(el, p, f.path, f.marks)
+			}
 			break
 		}
 		// A tone colors the text, as Tern's data-tone: the spans of no
@@ -1827,64 +1935,21 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			el.Selectable()
 		}
 	case "md":
-		look := a.tspLook()
-		// A thought's text in omp's thinking color, smaller, with Tern's
-		// 20 DIP lines at 13 (tspThought); else the message's.
-		ink, size, lh, blocks := k.text, a.tspMsg(14), look.lineHeight, 0.75*look.gap
-		if th := a.tspThoughtBody; th != nil {
-			ink, size, lh = th.color, th.size, 20.0/13
-		}
-		if a.tspUserBody {
-			lh, blocks = 1.5, 8/size
-		}
-		box := ui.Box(key)
-		if !a.tspUserBody {
-			// A prompt's text sizes its bubble; the rest fill the width.
-			box.FillWidth()
-		}
-		box.Children(func() {
-			markdown.View(c, text, &markdown.Options{
-				Theme: &markdown.Theme{
-					Text: ink, Muted: k.textMuted, Link: k.busy,
-					// The surfaces' messages and code, by the OMP settings:
-					// the body at the message size, code in ems of it.
-					Font: look.font, FontSize: size, LineHeight: lh,
-					CodeFont: look.mono, CodeSize: a.tspCode(12) / size, BlockSpacing: blocks,
-				},
-				// Charts come as SVG: drawn in the theme's colors with
-				// their labels, once the block is whole. Mermaid diagrams
-				// are drawn as pictures (tsp_mermaid.go).
-				Code: map[string]func(*ui.Context, *markdown.CodeBlockView){"svg": func(c *ui.Context, b *markdown.CodeBlockView) {
-					if !b.Open {
-						if s := a.tspSVGFor(k, b.Code()); s != nil {
-							s.draw(c)
-							return
-						}
-					}
-					markdown.DefaultCodeBlock(c, b)
-				}, "mermaid": func(c *ui.Context, b *markdown.CodeBlockView) {
-					a.tspMermaidBlock(c, k, p, b)
-				}},
-				Extensions: tspMDExtensions,
-				Math:       a.tspMDMath(k),
-				InlineMath: tspInlineMath(k),
-				// Files the message names, as `FOO.md`, link to them,
-				// when they are (tsp_files.go); a click on one opens it
-				// as the settings say, on a web address in the browser.
-				CodeLink: a.tspCodeLinker(p),
-				OnLink:   func(dest string) { a.tspOpenLink(c, p, dest) },
-				LinkMenu: func(m *ui.Menu, dest string) { a.tspLinkItems(m, p, dest) },
-				// In a control (a node with a click action, as a turn of
-				// the rewind page), the text is not selectable: a click on
-				// it reaches the node.
-				ShareSelection: a.tspHead,
-			})
-		})
-		el = box
+		el = a.tspMarkdown(c, key, k, p, text, n.Props["stream"] == true)
+	case "doc":
+		el = a.tspDocView(c, key, k, p, sf, n)
 	case "badge":
 		b := ui.Box(key).Radius(6).Background(k.hover).Padding(3, 10)
+		ink := k.text
+		if a.tspInOverlay {
+			b.Radius(10).Padding(2, 8)
+			if tone, ok := a.spanColor(k, workStr(n, "tone")); ok {
+				ink = legible(tone, k.panel, k.text, 4.5)
+				b.Background(tone.Alpha(0.12))
+			}
+		}
 		b.Children(func() {
-			ui.Text(c, text).FontSize(a.tspText(12)).TextColor(k.text)
+			ui.Text(c, text).FontSize(a.tspText(12)).TextColor(ink)
 		})
 		el = b
 	case "kv":
@@ -1899,33 +1964,56 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 				pair, _ := it.(map[string]any)
 				r := ui.Row(c.Key(i)).Gap(8).AlignItems(ui.Baseline)
 				r.Children(func() {
-					a.tspRich(c, k, pair["k"], 13, false).TextColor(k.textMuted).MinWidth(90)
-					a.tspRich(c, k, pair["v"], 13, false)
+					if a.tspInOverlay && inline != "inline" {
+						a.tspRich(c, k, pair["k"], 12.5, false).TextColor(k.textMuted).Shrink(0)
+						a.tspRich(c, k, pair["v"], 12.5, false).Grow(1).MinWidth(0).TextAlign(ui.End)
+					} else {
+						a.tspRich(c, k, pair["k"], 13, false).TextColor(k.textMuted).MinWidth(90)
+						a.tspRich(c, k, pair["v"], 13, false)
+					}
 				})
 			}
 		})
 		el = kv
 	case "list":
 		selected, _ := n.Props["selected"].(string)
-		wasSel, wasList := a.tspSelected, a.tspList
-		a.tspSelected, a.tspList = selected, n.ID
+		wasSel, wasList, wasRole := a.tspSelected, a.tspList, a.tspListRole
+		a.tspSelected, a.tspList, a.tspListRole = selected, n.ID, role
 		el = ui.Column(key).Gap(2).FillWidth().Children(children)
-		a.tspSelected, a.tspList = wasSel, wasList
+		a.tspSelected, a.tspList, a.tspListRole = wasSel, wasList, wasRole
 	case "item":
 		item := ui.Row(key).Gap(8).AlignItems(ui.Center).FillWidth().Padding(3, 6).Radius(4)
-		if disabled, _ := n.Props["disabled"].(bool); disabled {
-			item.Opacity(0.5)
+		disabled := workFlag(n, "disabled")
+		if disabled {
+			item.Disabled(true).Opacity(0.5)
+		}
+		ask := tspAskChoice(role)
+		line := tspReviewLine(a.tspListRole, n)
+		if ask != ui.RoleAuto {
+			item.Role(ask).Label(workText(n.Props["label"])).Checked(n.Props["tone"] == "accent").
+				Unselectable().Cursor(ui.CursorPointer).Padding(6, 9).MinHeight(30).Shrink(0)
 		}
 		selected := a.tspSelected != "" && a.tspSelected == n.ID
-		if selected {
-			// Tinted, with a bar of the accent at its left, as Tern's.
+		if a.tspInOverlay {
+			item.Radius(8).Padding(6, 12).MinHeight(32).Unselectable()
+			choiceHighlight(c, k, item, selected)
+		} else if selected {
 			item.Background(k.hover).BorderWidth(0, 0, 0, 2).BorderColor(k.busy)
 		}
 		// Into view as it is selected, not every frame after, which would
 		// pin the scroll on it.
 		tspReveal(item, selected)
+		if line != "" {
+			item.AlignItems(ui.Start)
+		}
 		item.Children(func() {
-			if icon, _ := n.Props["icon"].(string); icon != "" {
+			if line != "" {
+				ui.Text(c, line).Font(a.tspLook().mono).FontSize(a.tspText(12)).TextColor(k.textMuted).
+					Width(a.tspText(44)).TextAlign(ui.End).SingleLine().Shrink(0).Unselectable()
+			}
+			if ask != ui.RoleAuto {
+				a.tspAskMark(c, k, ask, n.Props["tone"] == "accent")
+			} else if icon, _ := n.Props["icon"].(string); icon != "" {
 				ic := a.tspIcon(c, k, icon)
 				if tone, _ := n.Props["tone"].(string); tone != "" {
 					if col, ok := a.spanColor(k, tone); ok {
@@ -1933,17 +2021,29 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 					}
 				}
 			}
-			// The label and its detail each on one line, cut to the
-			// room; the value whole.
-			col := ui.Column(c).Gap(1).Grow(1).MinWidth(0)
-			col.Children(func() {
-				a.tspRich(c, k, n.Props["label"], 13, false).SingleLine().MinWidth(0)
+			if a.tspCompleting {
+				a.tspRich(c, k, n.Props["label"], 13.5, false).SingleLine().Ellipsis("…").MaxWidthPercent(60).Shrink(0)
 				if d := n.Props["detail"]; d != nil {
-					a.tspRich(c, k, d, 12, false).TextColor(k.textMuted).SingleLine().MinWidth(0)
+					a.tspRich(c, k, d, 13, false).TextColor(k.textMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				} else {
+					ui.Box(c).Grow(1)
 				}
-			})
-			if v := n.Props["value"]; v != nil {
-				a.tspRich(c, k, v, 12, false).TextColor(k.textMuted).SingleLine().Shrink(0)
+			} else {
+				ui.Column(c).Gap(1).Grow(1).MinWidth(0).Children(func() {
+					label := a.tspRich(c, k, n.Props["label"], 13, false).MinWidth(0)
+					if line == "" && ask == ui.RoleAuto {
+						label.SingleLine()
+					}
+					if d := n.Props["detail"]; d != nil {
+						a.tspRich(c, k, d, 12, false).TextColor(k.textMuted).SingleLine().MinWidth(0)
+					}
+				})
+			}
+			if v := n.Props["value"]; v != nil && line == "" {
+				value := a.tspRich(c, k, v, 12, false).TextColor(k.textMuted).SingleLine().Shrink(0)
+				if a.tspCompleting {
+					value.MaxWidthPercent(32).Ellipsis("…")
+				}
 			}
 			if hint, _ := n.Props["hint"].([]any); len(hint) > 0 {
 				a.tspKeys(c, k, hint)
@@ -1953,15 +2053,16 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		// click on the item already selected activates it, as Enter
 		// does; as in a picker. The two clicks of a double click mostly
 		// come in frames of their own, which Clicks alone does not join.
-		if a.tspList != "" && !sf.Closed {
+		if a.tspList != "" && !sf.Closed && !disabled {
 			if clicks := item.Clicks(); clicks > 0 {
 				ev := "select"
 				if clicks > 1 || selected || item.DoubleClicked() {
 					ev = "activate"
 				}
 				a.surfacePressed(t, p)
-				stream, list, id := p.stream, a.tspList, n.ID
-				go stream.TSPEvent(map[string]any{"ev": ev, "sf": sf.ID, "id": list, "item": id})
+				if list := p.mirror.Node(sf.ID, sf.Image, a.tspList); list != nil {
+					a.tspDispatch(p, sf, list, map[string]any{"ev": ev, "item": n.ID})
+				}
 			}
 		}
 		el = item
@@ -1976,55 +2077,7 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 	case "code":
 		el = a.tspCodeBlock(c, key, k, p, sf, n, text)
 	case "diff":
-		// A unified diff, as text or hunks: added lines green, removed
-		// red, hunk heads muted.
-		var lines []string
-		if hunks, ok := n.Props["hunks"].([]any); ok && len(hunks) > 0 {
-			for _, h := range hunks {
-				h, _ := h.(map[string]any)
-				oldStart, _ := h["oldStart"].(float64)
-				newStart, _ := h["newStart"].(float64)
-				lines = append(lines, fmt.Sprintf("@@ -%d +%d @@", int(oldStart), int(newStart)))
-				hl, _ := h["lines"].([]any)
-				for _, l := range hl {
-					s, _ := l.(string)
-					lines = append(lines, s)
-				}
-			}
-		} else {
-			lines = strings.Split(strings.TrimRight(text, "\n"), "\n")
-		}
-		path, _ := n.Props["path"].(string)
-		block := ui.Column(key).Radius(6).Background(k.bgLow).Border(1, k.cardBorder).FillWidth().Clip()
-		block.Children(func() {
-			if path != "" {
-				ui.Text(c, path).FontSize(a.tspText(11)).TextColor(k.textMuted).Padding(4, 10, 0, 10)
-			}
-			body := ui.ScrollHorizontal(c).FillWidth().Padding(6, 0)
-			body.Children(func() {
-				col := ui.Column(c).Gap(0)
-				col.Children(func() {
-					for i, l := range lines {
-						row := ui.Box(c.Key(i)).Padding(0, 10)
-						color := k.text
-						switch {
-						case strings.HasPrefix(l, "+++") || strings.HasPrefix(l, "---") || strings.HasPrefix(l, "@@"):
-							color = k.textMuted
-						case strings.HasPrefix(l, "+"):
-							color = k.busy
-							row.Background(k.busy.Alpha(0.1))
-						case strings.HasPrefix(l, "-"):
-							color = k.attention
-							row.Background(k.attention.Alpha(0.1))
-						}
-						row.Children(func() {
-							a.selectable(ui.Text(c, l).Font(a.tspLook().mono).FontFeatures(a.tspLook().monoFeatures...).FontSize(a.tspCode(12)).TextColor(color).NoWrap())
-						})
-					}
-				})
-			})
-		})
-		el = block
+		el = a.tspDiffBlock(c, key, k, p, sf, n)
 	case "agent":
 		// A subagent: its name and kind, state, model and what it cost,
 		// its task, and what it did, folding as a card does.
@@ -2084,7 +2137,16 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		// Not in the surface: the window shows it as one of its toasts
 		// as it comes (tspToast), as Tern does.
 	case "chart":
-		el = a.tspChart(c, k, key, n)
+		if n.Props["kind"] == "scatter" {
+			el = a.tspScatter(c, key, k, n, func(id string) {
+				if !sf.Closed {
+					a.surfacePressed(t, p)
+					a.tspSend(p, map[string]any{"ev": "select", "sf": sf.ID, "id": n.ID, "item": id})
+				}
+			})
+		} else {
+			el = a.tspChart(c, k, key, n)
+		}
 	case "table":
 		el = a.tspTable(c, k, key, n)
 	case "progress":
@@ -2185,6 +2247,10 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 				Children(func() { a.tspIcon(c, k, name).Size(20, 20).TextColor(k.textMuted) })
 			break
 		}
+		if provider, ok := strings.CutPrefix(name, "provider:"); ok {
+			el = a.tspPickerMark(key, k, p, map[string]any{"icon": name, "text": provider}, 16)
+			break
+		}
 		el = a.tspIcon(c.Key(n.ID), k, name)
 		if tone, _ := n.Props["tone"].(string); tone != "" {
 			if col, ok := a.spanColor(k, tone); ok {
@@ -2216,34 +2282,35 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			el = a.tspLogo(key, float32(w), alt)
 			break
 		}
-		blob, _ := n.Props["blob"].(string)
-		if bm := a.tspImages[blob]; bm != nil {
-			// The program's image as a thumbnail, its natural size
-			// fitted in 160×96; a click shows it whole.
-			bw, bh := bm.Size()
-			w, h := float64(bw), float64(bh)
-			if s := min(1, 160/w, 96/h); s < 1 {
-				w, h = w*s, h*s
-			}
-			img := ui.Image(key, bm).Size(float32(w), float32(h)).Radius(4).Tooltip(alt)
-			if img.Clicked() {
-				// The file it came from, which the viewer opens.
-				path := ""
-				if href, _ := n.Props["href"].(string); href != "" {
-					if u, err := url.Parse(href); err == nil && u.Scheme == "file" {
-						path = hostPathOf(u)
-					}
+		if run := a.tspGallery; run != nil {
+			if i, ok := run.images[n]; ok {
+				if !run.shots[i].body {
+					return ui.Element{} // the row above an abbreviated preview owns it
 				}
-				a.zoomPicture(p, bm, float32(bw), float32(bh), alt, path)
+				el = a.workTile(c, key, k, p, sf, run.shots, i)
+				clickable = false
+				break
 			}
-			el = img
+		}
+		blob, _ := n.Props["blob"].(string)
+		if alt == "" {
+			alt = workImageName(n)
+		}
+		pic, w, h, reason := a.tspBlob(k, p, blob)
+		if pic == nil && blob != "" && (a.tspBlobs.byID[blob] == nil || a.tspBlobs.byID[blob].reason == "") {
+			a.tspCull.pending++
+		}
+		if pic != nil {
+			scale := min(1, 160/w, 96/h)
+			el = ui.Image(key, pic).Size(w*scale, h*scale).Radius(4).Tooltip(alt)
+			if el.Clicked() {
+				a.zoomPicture(p, pic, w, h, alt, tspFileHref(workStr(n, "href")))
+			}
 			break
 		}
-		img := ui.Box(key).Radius(6).Background(k.hover).Padding(6, 12)
-		img.Children(func() {
-			ui.Text(c, alt).FontSize(a.tspText(16)).Bold().TextColor(k.text)
+		el = ui.Box(key).Radius(6).Background(k.hover).Padding(6, 12).Children(func() {
+			ui.Text(c, alt+" · "+reason).FontSize(a.tspText(13)).TextColor(k.textMuted)
 		})
-		el = img
 	case "elapsed":
 		// A live timer: the program says how long so far, in ms, and
 		// the window keeps counting from when it heard, until stopped.
@@ -2302,135 +2369,7 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 			el.Font(a.tspLook().mono).FontSize(a.tspText(10.5))
 		}
 	case "ansi":
-		// A program's terminal output in its colors (the terminal's
-		// palette), cut to the preview it asks for; with a height bound
-		// (max h, tspFlex), scrolling in it, kept at its end with follow
-		// while the user leaves it there, as Tern does.
-		th := a.ansiPalette()
-		font := a.tspLook().mono
-		lines := ansiLines(ansiSpans(text, ui.Span{Font: font, Size: a.tspCode(12), Color: k.text}, &th.Palette, k.bgLow))
-		for len(lines) > 1 && len(lines[len(lines)-1]) == 0 {
-			lines = lines[:len(lines)-1]
-		}
-		// A preview shows its end where the program keeps the tail in
-		// view (follow), as Tern's, its top line faded; else its start.
-		// A pill on the edge where lines are hidden opens it whole, and
-		// closes it again.
-		more, tail := 0, false
-		moreID := fmt.Sprintf("%d/%s", sf.Image, n.ID)
-		open := p.codeMore[moreID]
-		follow, _ := n.Props["follow"].(bool)
-		pv, previewed := n.Props["preview"].(map[string]any)
-		l, byLines := pv["lines"].(float64)
-		lt, byTail := pv["tail"].(float64)
-		if !previewed && a.tspInToolCommand {
-			// A tool's output in a run's box, which omp sends whole:
-			// its end, as the run's own output shows (omp's 10 lines).
-			previewed, l, byLines, follow = true, 10, true, true
-		}
-		if previewed {
-			switch {
-			case byLines && int(l) < len(lines):
-				more, tail = len(lines)-int(l), follow
-			case byTail && int(lt) < len(lines):
-				more, tail, l = len(lines)-int(lt), true, lt
-			}
-			if more > 0 && !open {
-				if tail {
-					lines = lines[len(lines)-int(l):]
-				} else {
-					lines = lines[:int(l)]
-				}
-			}
-		}
-		lineSpans := func(lines [][]ui.Span) []ui.Span {
-			var spans []ui.Span
-			for i, line := range lines {
-				if i > 0 {
-					spans = append(spans, ui.Span{Text: "\n", Font: font, Size: a.tspCode(12)})
-				}
-				spans = append(spans, line...)
-			}
-			return spans
-		}
-		pill := func() {
-			label, turn := "Expand", float32(0)
-			if open {
-				// The down chevron turned over: there is no chevron-up.
-				label, turn = "Collapse", 180
-			}
-			ui.Row(c.Key("more-row")).FillWidth().Justify(ui.Center).Margin(0, 0, 4, 0).Children(func() {
-				btn := ui.Row(c.Key("more")).Gap(4).AlignItems(ui.Center).Padding(2, 6, 2, 9).Radius(10).
-					Background(k.bgLow).Border(1, k.cardBorder).Cursor(ui.CursorPointer).Unselectable()
-				ink := k.textMuted
-				if btn.Hovered() {
-					ink = k.text
-				}
-				btn.Children(func() {
-					ui.Text(c, label).FontSize(a.tspText(11)).TextColor(ink)
-					ui.Icon(c, icon("chevron-down")).Size(11, 11).TextColor(ink).Rotate(turn)
-				})
-				if btn.Clicked() {
-					if p.codeMore == nil {
-						p.codeMore = map[string]bool{}
-					}
-					p.codeMore[moreID] = !open
-					a.tspResized(p, sf, n.ID)
-					a.changed()
-				}
-			})
-		}
-		body := func() {
-			if more > 0 && tail {
-				pill()
-			}
-			switch {
-			case more > 0 && tail && !open && len(lines) > 1:
-				// The lines above run out of sight: the first shows faint.
-				a.selectable(ui.RichText(c, lineSpans(lines[:1])...).FontFeatures(a.tspLook().monoFeatures...).NoWrap()).Opacity(0.35)
-				a.selectable(ui.RichText(c, lineSpans(lines[1:])...).FontFeatures(a.tspLook().monoFeatures...).NoWrap())
-			case len(lines) > 0:
-				a.selectable(ui.RichText(c, lineSpans(lines)...).FontFeatures(a.tspLook().monoFeatures...).NoWrap())
-			}
-			if more > 0 && !tail {
-				pill()
-			}
-		}
-		// In a sheet, as Tern's: a faint fill under a hairline.
-		fill, edge := k.bgLow, k.bgLow
-		if a.tspInOverlay {
-			fill, edge = k.text.Alpha(0.04), k.panelBorder
-		}
-		pad := [4]float32{10, 14, 10, 14}
-		radius, border := float32(6), float32(1)
-		if a.tspInRun {
-			// A segment of its run's box (tspRun), which frames and pads
-			// it.
-			fill, edge, pad, radius, border = ui.Transparent, ui.Transparent, [4]float32{}, 0, 0
-		}
-		bound, _ := n.Props["max"].(map[string]any)
-		if _, ok := bound["h"]; ok && !previewed {
-			f := p.tspFollowOf(fmt.Sprintf("%d/%s", sf.Image, n.ID))
-			if follow, _ := n.Props["follow"].(bool); follow && len(lines) != f.lines {
-				// New output, or the first: to the end, unless the user
-				// scrolled away from it.
-				if f.lines == 0 || f.scroll.Y >= f.scroll.MaxY-1 {
-					f.scroll.Y = math.MaxFloat32
-				}
-			}
-			f.lines = len(lines)
-			// The scroll inset in its box, so that the text keeps clear
-			// of the edges and the scroll bar as it scrolls.
-			block := ui.Column(key).Radius(radius).Background(fill).Border(border, edge).FillWidth().Padding(pad[0], pad[1]*6/14, pad[2], pad[3]).Clip()
-			block.Children(func() {
-				ui.Scroll(c).TrackScroll(&f.scroll).FillWidth().MinHeight(0).Shrink(1).Children(func() {
-					ui.Column(c).Padding(0, 14, 0, 0).Children(body)
-				})
-			})
-			el = block
-			break
-		}
-		el = ui.Column(key).Radius(radius).Background(fill).Border(border, edge).FillWidth().Padding(pad[0], pad[1], pad[2], pad[3]).Clip().Children(body)
+		el = a.tspANSI(c, key, k, p, sf, n, text)
 	case "checklist":
 		phases, _ := n.Props["phases"].([]any)
 		if mode, _ := n.Props["mode"].(string); mode == "hud" {
@@ -2443,10 +2382,30 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 		tree := ui.Column(key).Gap(2).FillWidth()
 		tree.Children(func() { a.tspTreeNodes(c, k, nodes, 0) })
 		el = tree
+	case "json":
+		el = a.tspJSON(c, key, k, p, sf, n)
 	case "button":
 		el = a.tspSmallButton(c, key, k, n)
+		clickable = !a.tspReviewControl(c, p, sf, n, el)
+	case "buttons":
+		el = a.tspButtons(c, key, k, t, p, sf, n)
+	case "menu":
+		el = a.tspMenuControl(c, key, k, p, sf, n)
 	default:
-		return
+		a.tspHead, clickable = wasHead, false
+		if len(n.Children) != 0 {
+			el = ui.Column(key).Gap(a.tspGap(8)).Children(children)
+		} else {
+			label := workStr(n, "alt")
+			if label == "" {
+				label = text
+			}
+			ink := k.text
+			if label == "" {
+				label, ink = "Unsupported: "+n.Kind, k.textMuted
+			}
+			el = a.selectable(ui.Text(key, label).FontSize(a.tspText(13)).TextColor(ink))
+		}
 	}
 	a.revealed(p, sf, n, el)
 	if p.tspAnchorWant[n.ID] {
@@ -2460,12 +2419,67 @@ func (a *App) tspNode(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 	// A tool's title is its verb, printed in its head (TspToolProps), not
 	// a tooltip. A hover card, while it shows, takes the tooltip's place.
 	carded := a.tspHoverCardFor(c, k, t, p, sf, n, el)
-	if title, _ := n.Props["title"].(string); title != "" && n.Kind != "tool" && !carded {
+	if title, _ := n.Props["title"].(string); title != "" && n.Kind != "tool" && n.Kind != "button" && n.Kind != "menu" && !carded &&
+		(a.tspRowFile.node != n || a.tspRowFile.path == "") {
 		el.Tooltip(title)
 	}
-	a.tspClick(t, p, sf, n, el)
+	if clickable {
+		a.tspClick(t, p, sf, n, el)
+	}
 	a.tspHold(el)
 	return el
+}
+
+func (a *App) tspMarkdown(c, key *ui.Context, k *colors, p *Pane, text string, streaming bool) ui.Element {
+	box := ui.Box(key)
+	if !a.tspUserBody {
+		box.FillWidth()
+	}
+	return box.Children(func() {
+		opts := a.tspMarkdownOptions(c, k, p)
+		if streaming {
+			opts.Reveal = &markdown.Reveal{Unit: markdown.AtOnce}
+			markdown.Stream(c, text, opts)
+		} else {
+			markdown.View(c, text, opts)
+		}
+	})
+}
+
+func (a *App) tspMarkdownOptions(c *ui.Context, k *colors, p *Pane) *markdown.Options {
+	look := a.tspLook()
+	ink, size, lh, blocks := k.text, a.tspMsg(14), look.lineHeight, 0.75*look.gap
+	if th := a.tspThoughtBody; th != nil {
+		ink, size, lh = th.color, th.size, 20.0/13
+	}
+	if a.tspUserBody {
+		lh, blocks = 1.5, 8/size
+	}
+	return &markdown.Options{
+		Theme: &markdown.Theme{
+			Text: ink, Muted: k.textMuted, Link: k.busy,
+			Font: look.font, FontSize: size, LineHeight: lh,
+			CodeFont: look.mono, CodeSize: a.tspCode(12) / size, BlockSpacing: blocks,
+		},
+		Code: map[string]func(*ui.Context, *markdown.CodeBlockView){"svg": func(c *ui.Context, b *markdown.CodeBlockView) {
+			if !b.Open {
+				if s := a.tspSVGFor(k, b.Code()); s != nil {
+					s.draw(c)
+					return
+				}
+			}
+			markdown.DefaultCodeBlock(c, b)
+		}, "mermaid": func(c *ui.Context, b *markdown.CodeBlockView) {
+			a.tspMermaidBlock(c, k, p, b)
+		}},
+		Extensions:     tspMDExtensions,
+		Math:           a.tspMDMath(k),
+		InlineMath:     tspInlineMath(k),
+		CodeLink:       a.tspCodeLinker(p),
+		OnLink:         func(dest string) { a.tspOpenLink(c, p, dest) },
+		LinkMenu:       func(m *ui.Menu, dest string) { a.tspLinkItems(m, p, dest) },
+		ShareSelection: a.tspHead,
+	}
 }
 
 // tspMark draws a node of the rewind page with its mark, as Tern does
@@ -2608,24 +2622,27 @@ func tspFlex(p *Pane, n *rex.TSPNode, el ui.Element) {
 // their anchors.
 func (a *App) tspClick(t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode, el ui.Element) {
 	actions, ok := n.Props["actions"].(map[string]any)
-	if !ok || sf.Closed {
+	if sf.Closed || sf.NoListen || n.Kind == "buttons" || n.Kind == "menu" || !ok && n.Kind != "button" {
+		return
+	}
+	if n.Kind == "button" && (tspButtonDisabled(n) || a.tspReviewBlocked(n)) {
 		return
 	}
 	send := func(act string) {
 		a.surfacePressed(t, p)
-		stream := p.stream
-		ev := map[string]any{"ev": "action", "sf": sf.ID, "id": n.ID, "act": act}
-		go func() {
-			if err := stream.TSPEvent(ev); err != nil {
-				a.post(func() {
-					a.toast(ui.Toast{Title: "The program did not get the click", Description: err.Error(), Type: "error"})
-				})
-			}
-		}()
+		a.tspDispatch(p, sf, n, map[string]any{"ev": "action", "act": act})
 	}
 	a.tspMenu(el, n, send)
-	act, ok := actions["click"].(string)
-	if !ok || act == "" || !el.Clicked() {
+	// These controls already send select/activate with an item id.
+	// Their menus (for example Note on an answer) still belong to n.
+	if n.Kind == "tabs" || n.Kind == "list" || n.Kind == "item" && a.tspList != "" {
+		return
+	}
+	act, _ := actions["click"].(string)
+	if act == "" && n.Kind == "button" {
+		act = "click"
+	}
+	if act == "" || !el.Clicked() {
 		return
 	}
 	a.tspLocal(n, act)
@@ -2841,9 +2858,7 @@ func (a *App) tspFileSpan(c *ui.Context, sp ui.Span, file string) {
 	w := ui.RichText(c)
 	sp.Underline = w.Hovered()
 	w.Children(func() { ui.RichText(c, sp) })
-	if a.fileLink(w, a.tspPane, file, nil) {
-		a.tspLinkClicked = true
-	}
+	a.fileLink(w, a.tspPane, file, nil)
 }
 
 // tspButton draws omp's button (an omp.btn row of its label and key) as
@@ -2900,10 +2915,11 @@ func (a *App) tspChip(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 					TextColor(k.textMuted).NoWrap().Margin(5, 4, 0, 4)
 			case preview.Kind == "image":
 				blob, _ := preview.Props["blob"].(string)
-				if bm := a.tspImages[blob]; bm != nil {
-					bw, bh := bm.Size()
-					s := min(36/float32(bw), 36/float32(bh))
-					ui.Image(c, bm).Size(float32(bw)*s, float32(bh)*s)
+				if pic, _, _, reason := a.tspBlob(k, p, blob); pic != nil {
+					ui.Image(c, pic).Size(36, 36).Fit(ui.Contain)
+				} else {
+					tile.Tooltip(workImageName(preview) + " · " + reason)
+					a.tspIcon(c, k, "image").Size(18, 18).TextColor(k.textMuted).AlignSelf(ui.Center)
 				}
 			}
 		})
@@ -2966,7 +2982,9 @@ func (a *App) tspSpans(k *colors, v []any, size float32, bold bool) ([]ui.Span, 
 				// Glyphs of the Nerd Fonts, which GoRex bundles.
 				sp.Font = symbolsFont
 			case "code", "mono", "path", "key", "num":
-				sp.Font = a.tspLook().mono
+				if tok != "mono" || !a.tspInOverlay {
+					sp.Font = a.tspLook().mono
+				}
 			case "del":
 				sp.Strikethrough = true
 			case "ins":
@@ -3024,36 +3042,110 @@ func tspIconRune(r rune) bool {
 	return r >= 0xe000 && r <= 0xf8ff || r >= 0xf0000
 }
 
-// tspSmallButton draws omp's button (kind button): its icon, its text and
-// its key caps, quiet until the pointer is over it; tone error colors it.
-// The node's click action makes it act (tspClick); its title is its
-// tooltip.
+// tspSmallButton draws a button or a menu's trigger. A group supplies
+// the size and the rim, not the action: tspClick takes a button's click
+// and tspMenuControl takes the trigger's.
 func (a *App) tspSmallButton(c *ui.Context, key *ui.Context, k *colors, n *rex.TSPNode) ui.Element {
 	text, _ := n.Props["text"].(string)
 	name, _ := n.Props["icon"].(string)
 	keys, _ := n.Props["keys"].([]any)
 	aria, _ := n.Props["aria"].(string)
-	col := k.text
-	if tone, _ := n.Props["tone"].(string); tone == "error" {
-		col = k.attention
+	title, _ := n.Props["title"].(string)
+	variant, _ := n.Props["variant"].(string)
+	size, _ := n.Props["size"].(string)
+	busy, _ := n.Props["busy"].(bool)
+	on, toggle := n.Props["on"].(bool)
+	menu := n.Kind == "menu"
+	caret := false
+	if menu {
+		variant, _ = n.Props["trigger"].(string)
+		caret, _ = n.Props["caret"].(bool)
+		keys = nil
+		if name == "" && text == "" {
+			name = "more"
+		}
 	}
-	b := ui.Row(key).Gap(5).AlignItems(ui.Center).Height(22).Padding(0, 7).Radius(6).Shrink(0).Cursor(ui.CursorPointer)
+	if a.tspGroup.variant != "" {
+		size = a.tspGroup.size
+	}
+	h, pad, font := float32(28), float32(10), a.tspText(13)
+	if size == "sm" {
+		h, pad, font = 22, 7, a.tspText(12)
+	}
 	if aria == "" {
 		aria = text
 	}
-	b.Label(aria)
-	if b.Hovered() {
-		b.Background(k.text.Alpha(0.08))
+	if aria == "" {
+		aria = title
+	}
+	if aria == "" && menu {
+		aria = "Menu"
+	}
+	// Neither a replacement nor a newly unlocked decision may inherit a
+	// press. The program can acknowledge an edit before the mouse goes up.
+	if a.tspReviewBlocked(n) {
+		key = key.Key("locked")
+	}
+	b := ui.Row(key.Key(n)).Gap(5).Center().Height(h).KeepFocus().Unselectable().Role(ui.RoleButton).Label(aria)
+	if menu {
+		b.Role(ui.RoleMenuButton).HasPopup(ui.PopupMenu)
+	} else if toggle {
+		b.Role(ui.RoleToggleButton).Checked(on)
+	}
+	if text == "" && len(keys) == 0 && !caret {
+		b.Width(h).Shrink(0)
+	} else {
+		b.Padding(0, pad).MinWidth(0).Shrink(1)
+	}
+	if why, _ := n.Props["disabled"].(string); why != "" {
+		title = why
+	}
+	if title != "" {
+		b.Tooltip(title)
+	}
+	off := tspButtonDisabled(n)
+	if off {
+		b.Disabled(true).Busy(busy)
+	} else {
+		b.Cursor(ui.CursorPointer)
+	}
+	if a.tspGroup.variant == "" || a.tspGroup.variant == "toolbar" {
+		b.Radius(6)
+	}
+	col := k.text
+	tone, _ := n.Props["tone"].(string)
+	if variant == "danger" || tone == "error" {
+		col = c.Theme().Danger
+	}
+	switch {
+	case variant == "primary" || on:
+		b.Background(c.Theme().Accent)
+		col = c.Theme().AccentText
+		if !off && b.Hovered() {
+			b.Background(c.Theme().Accent.Alpha(0.85))
+		}
+	case !off && b.Hovered():
+		b.Background(k.hover)
+	case a.tspGroup.variant == "" && variant != "quiet":
+		b.Background(k.card).Border(1, k.panelBorder)
 	}
 	b.Children(func() {
-		if g, ok := tspIcons[name]; ok {
-			ui.Icon(c, icon(g)).Size(12, 12).TextColor(col)
+		switch {
+		case busy && a.tspMotion() && !c.Preferences().ReduceMotion:
+			ui.Spinner(c).Size(font, font).TextColor(col).Label("Busy")
+		case busy:
+			ui.Text(c, tspStarburst[3]).FontSize(font).TextColor(col).Label("Busy")
+		case name != "":
+			a.tspIcon(c, k, name).TextColor(col)
 		}
 		if text != "" {
-			ui.Text(c, text).FontSize(a.tspText(12)).TextColor(col).SingleLine()
+			ui.Text(c, text).FontSize(font).TextColor(col).SingleLine().MinWidth(0).Ellipsis("…")
 		}
 		if len(keys) > 0 {
 			a.tspKeys(c, k, keys)
+		}
+		if caret {
+			ui.Icon(c, icon("chevron-down")).Size(12, 12).TextColor(col).Shrink(0)
 		}
 	})
 	return b
@@ -3134,7 +3226,8 @@ var tspIconAliases = map[string]string{
 	"edit": "pen", "write": "pen", "read": "doc", "web": "globe", "url": "link", "todo": "list", "task": "layers",
 	"thinking": "sparkle", "settings": "sliders", "appearance": "ink", "interaction": "keyboard", "memory": "brain",
 	"tools": "wand", "tasks": "list", "providers": "server", "plugins": "box", "advisor": "sparkle",
-	"git-branch": "branch",
+	"git-branch": "branch", "sparkles": "sparkle", "bolt": "zap", "fast": "zap", "redo": "refresh",
+	"message": "message-square",
 	// omp's symbols Tern takes for its own icons.
 	"computer": "monitor", "restart": "undo", "extension": "box", "action": "terminal",
 	"mcp": "plug", "extensionTool": "plug",
@@ -3202,6 +3295,9 @@ func (a *App) tspIcon(c *ui.Context, k *colors, name string) ui.Element {
 		"commit": "●", "merge": "⑂",
 	}[name]
 	if glyph == "" {
+		if mark := tspMarkGlyphs[name]; mark != "" {
+			return ui.Text(c, mark).Font(symbolsFont).FontSize(a.tspText(13)).TextColor(k.textMuted)
+		}
 		glyph = "•"
 	}
 	return ui.Text(c, glyph).FontSize(a.tspText(13)).TextColor(k.textMuted)
@@ -3340,16 +3436,20 @@ func (a *App) tspFold(p *Pane, sf *rex.Surface, n *rex.TSPNode) (head *rex.TSPNo
 			body = append(body, ch)
 		}
 	}
-	if collapsible, _ := n.Props["collapsible"].(bool); collapsible {
-		collapsed, _ = n.Props["collapsed"].(bool)
+	return head, body, p.tspCollapsed(sf, n, a.tspUnfold[n.ID])
+}
+
+// A fold the reader flipped wins over both the program and an open step.
+func (p *Pane) tspCollapsed(sf *rex.Surface, n *rex.TSPNode, unfold bool) bool {
+	if !workFlag(n, "collapsible") {
+		return false
+	}
+	if p.folds != nil {
 		if v, ok := p.folds[fmt.Sprintf("%d/%s", sf.Image, n.ID)]; ok {
-			collapsed = v
-		} else if a.tspUnfold[n.ID] {
-			// A step of work the user opened shows what it folds.
-			collapsed = false
+			return v
 		}
 	}
-	return head, body, collapsed
+	return !unfold && workFlag(n, "collapsed")
 }
 
 // tspFoldHead makes a collapsible node's head row flip its fold on a
@@ -3371,9 +3471,8 @@ func (a *App) tspFoldHead(h ui.Element, p *Pane, sf *rex.Surface, n *rex.TSPNode
 			p.folds = map[string]bool{}
 		}
 		p.folds[fmt.Sprintf("%d/%s", sf.Image, n.ID)] = !collapsed
-		stream := p.stream
-		ev := map[string]any{"ev": "toggle", "sf": sf.ID, "id": n.ID, "collapsed": !collapsed}
-		go stream.TSPEvent(ev)
+		a.tspResized(p, sf, n.ID)
+		a.tspDispatch(p, sf, n, map[string]any{"ev": "toggle", "collapsed": !collapsed})
 	}
 }
 
@@ -3423,11 +3522,24 @@ func (a *App) surfaceOverlays(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex
 			continue
 		}
 		if ov.Kind == "picker" {
-			a.tspPicker(c, k, t, p, sf, ov)
+			a.tspPicker(c, k, t, p, sf, ov, p.hostBounds)
 			continue
 		}
+		if ov.Props["role"] == "omp.overlay.tape" {
+			ui.Box(c.Key("tape-dim-" + ov.ID)).Absolute().Fill().Background(k.backdrop)
+			panel := ui.Column(c.Key("tape-panel-" + ov.ID)).Absolute().Left(8).Right(8).Top(8).Bottom(8)
+			floatingPanel(c, k, panel, false).Font(a.tspLook().font).Clip().Children(func() {
+				for _, ch := range ov.Children {
+					a.tspNode(c, k, t, p, sf, ch)
+				}
+			})
+			continue
+		}
+		var backdrop ui.Element
+		outside := false
 		if modal, _ := ov.Props["modal"].(bool); modal {
 			back := ui.Box(c.Key("tsp-back-" + ov.ID)).Absolute().Fill().Background(k.backdrop)
+			backdrop, outside = back, true
 			if back.Pressed() {
 				a.surfacePressed(t, p)
 			}
@@ -3454,6 +3566,10 @@ func (a *App) surfaceOverlays(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex
 		// its own, what is above and under them staying in view; any
 		// other scrolls whole.
 		sheet := tspPaneSheet(ov)
+		review := p.tspReviewFor(sf, ov)
+		if review != nil {
+			sheet = nil
+		}
 		if anchored && size != "full" {
 			sheet = nil
 		}
@@ -3463,7 +3579,7 @@ func (a *App) surfaceOverlays(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex
 		head := ov.Props["head"]
 		var panel ui.Element
 		switch {
-		case sheet != nil:
+		case sheet != nil || review != nil:
 			panel = ui.Column(c.Key("tsp-sheet-" + ov.ID)).Absolute()
 			if !anchored {
 				panel.HeightPercent(84)
@@ -3474,14 +3590,23 @@ func (a *App) surfaceOverlays(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex
 			panel = ui.Scroll(c.Key("tsp-ov-" + ov.ID)).Absolute().MaxHeightPercent(85).TrackScroll(p.overlayScroll(ov.ID))
 			a.scrolled(p, ov.ID, panel)
 		}
-		panel.Radius(cardR).Background(k.panel).Border(1, k.panelBorder).Font(a.tspLook().font)
-		if head == nil {
+		floatingPanel(c, k, panel, anchored).Font(a.tspLook().font)
+		completion := ov.Props["role"] == "omp.autocomplete"
+		if completion {
+			panel.Padding(6)
+		} else if head == nil {
 			panel.Padding(12, 14)
 		} else {
 			panel.Clip()
 		}
 		if anchored {
-			a.tspOverlayAt(panel, p, at, near, size)
+			if completion && near.dock && p.tspCard.W > 0 {
+				host, card := p.hostBounds, p.tspCard
+				panel.Left(card.X - host.X).Width(min(card.W, 740)).Bottom(host.Y + host.H - card.Y + 16).
+					MaxHeight(min(380, max(card.Y-host.Y-24, 40)))
+			} else {
+				a.tspOverlayAt(panel, p, at, near, size)
+			}
 		} else {
 			if role, _ := ov.Props["role"].(string); role == "omp.overlay.report" && size == "lg" {
 				// omp's reports (the Context dialog) at most 720 DIPs wide,
@@ -3503,8 +3628,8 @@ func (a *App) surfaceOverlays(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex
 			}
 		}
 		panel.Children(func() {
-			wasOverlay := a.tspInOverlay
-			a.tspInOverlay = true
+			wasOverlay, wasCompleting := a.tspInOverlay, a.tspCompleting
+			a.tspInOverlay, a.tspCompleting = true, completion
 			draw := func() {
 				a.tspSheet = sheet
 				for _, ch := range ov.Children {
@@ -3513,6 +3638,11 @@ func (a *App) surfaceOverlays(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex
 				a.tspSheet = nil
 			}
 			switch {
+			case review != nil:
+				if head != nil {
+					a.tspSheetHead(c, k, ov, head)
+				}
+				a.tspReviewBody(c, k, t, p, sf, review, draw)
 			case head == nil:
 				draw()
 			case sheet != nil:
@@ -3522,16 +3652,47 @@ func (a *App) surfaceOverlays(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex
 				a.tspSheetHead(c, k, ov, head)
 				body := ui.Scroll(c.Key("tsp-ov-body-" + ov.ID)).TrackScroll(p.overlayScroll(ov.ID)).FillWidth().MinHeight(0).Shrink(1)
 				a.scrolled(p, ov.ID, body)
+				var footer *rex.TSPNode
+				if !anchored && !completion {
+					footer = tspTrailingActions(ov)
+				}
+				previous := a.tspFooter
+				a.tspFooter = footer
 				body.Children(func() { ui.Column(c).Gap(a.tspGap(8)).FillWidth().Padding(14, 18).Children(draw) })
+				a.tspFooter = previous
+				if footer != nil {
+					a.tspNode(c, k, t, p, sf, footer).Shrink(0).FillWidth().Padding(10, 18).
+						BorderWidth(1, 0, 0, 0).BorderColor(k.panelBorder)
+				}
 			}
-			a.tspInOverlay = wasOverlay
+			a.tspInOverlay, a.tspCompleting = wasOverlay, wasCompleting
 		})
+		var doc *tspDocState
+		if review != nil {
+			doc = review.state
+		} else {
+			for _, ch := range ov.Children {
+				if ch.Kind == "doc" && ch.Props["hidden"] != true {
+					doc = p.tspDocs[tspViewKey{sf.ID, sf.Image, ch.ID}]
+					break
+				}
+			}
+		}
+		if outside && backdrop.Clicked() {
+			actions, _ := ov.Props["actions"].(map[string]any)
+			if act, _ := actions["outside"].(string); act != "" {
+				if doc != nil && doc.editing() {
+					a.tspDocExit(p, sf, doc)
+				}
+				a.tspDispatch(p, sf, ov, map[string]any{"ev": "action", "act": act})
+			}
+		}
 		if panel.Pressed() {
 			a.surfacePressed(t, p)
 		}
 		// Escape with the focus in it (its text) is the program's, as
 		// with the focus in the terminal: it closes the sheet.
-		if panel.Shortcut(0, ui.KeyEscape) {
+		if (doc == nil || !doc.editing() && doc.notes.draft == nil) && panel.Shortcut(0, ui.KeyEscape) && !a.tspConfirmKey(p, 0, ui.KeyEscape) {
 			a.surfacePressed(t, p)
 			p.term.SendKey(0, ui.KeyEscape, "")
 		}
@@ -3555,7 +3716,10 @@ func (a *App) tspSheetHead(c *ui.Context, k *colors, ov *rex.TSPNode, head any) 
 		if name != "" {
 			a.tspIcon(c, k, name).TextColor(k.text)
 		}
-		a.tspRich(c, k, head, 15, true)
+		a.tspRich(c, k, head, 15, true).MinWidth(0)
+		if meta := ov.Props["meta"]; meta != nil {
+			a.tspRich(c, k, meta, 12, false).TextColor(k.textMuted).SingleLine().MinWidth(0)
+		}
 	})
 }
 
@@ -3896,113 +4060,4 @@ func (a *App) tspSpark(c *ui.Context, k *colors, key *ui.Context, n *rex.TSPNode
 		}
 	})
 	return chart
-}
-
-// tspCodeBlock draws a code block: its language or path over its text,
-// which scrolls sideways, or wraps with wrap. A preview of {lines: N}
-// shows its first N lines with a button for the rest, which shows them
-// all (and Show less folds them again), as Tern's does.
-func (a *App) tspCodeBlock(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *rex.Surface, n *rex.TSPNode, text string) ui.Element {
-	lang, _ := n.Props["lang"].(string)
-	path, _ := n.Props["path"].(string)
-	wrap, _ := n.Props["wrap"].(bool)
-	text = strings.TrimRight(text, "\n")
-	more, shown := 0, text
-	open := p.codeMore[fmt.Sprintf("%d/%s", sf.Image, n.ID)]
-	if pv, ok := n.Props["preview"].(map[string]any); ok {
-		if l, ok := pv["lines"].(float64); ok && l > 0 {
-			if lines := strings.Split(text, "\n"); len(lines) > int(l) {
-				more = len(lines) - int(l)
-				if !open {
-					shown = strings.Join(lines[:int(l)], "\n")
-				}
-			}
-		}
-	}
-	// Colored by its language or its file's name, as Tern's: not a
-	// job's command, which is shell.
-	var toks []tspToken
-	if role, _ := n.Props["role"].(string); role != "omp.jobs.command" {
-		toks = a.tspSyntax(lang, path, shown)
-	}
-	// In a sheet, as Tern's: a faint fill under a hairline, roomier;
-	// a job's command without its language.
-	fill, edge, py, px := k.bgLow, k.cardBorder, float32(8), float32(10)
-	radius, border := float32(6), float32(1)
-	switch {
-	case a.tspInRun:
-		// A segment of its run's box (tspRun), which frames and pads it,
-		// as Tern's run input, without a language label.
-		fill, edge, py, px, radius, border = ui.Transparent, ui.Transparent, 0, 0, 0, 0
-		lang, path = "", ""
-	case a.tspInOverlay:
-		fill, edge, py, px = k.text.Alpha(0.04), k.panelBorder, 10, 14
-	}
-	if role, _ := n.Props["role"].(string); role == "omp.jobs.command" {
-		lang, path = "", ""
-	}
-	block := ui.Column(key).Radius(radius).Background(fill).Border(border, edge).FillWidth().MinWidth(0).Clip()
-	block.Children(func() {
-		if lang != "" || path != "" {
-			label := path
-			if label == "" {
-				label = lang
-			}
-			ui.Text(c, label).FontSize(a.tspText(11)).TextColor(k.textMuted).Padding(4, px, 0, px)
-		}
-		body := ui.ScrollHorizontal(c).FillWidth().Padding(py, px)
-		if wrap {
-			body = ui.Box(c).FillWidth().MinWidth(0).Padding(py, px)
-		}
-		body.Children(func() {
-			var t ui.Element
-			if toks != nil {
-				// A color for each class, worked out once a block.
-				var inks map[string]ui.Color
-				mono, size := a.tspLook().mono, a.tspCode(12)
-				spans := make([]ui.Span, len(toks))
-				for i, tok := range toks {
-					ink, ok := inks[tok.class]
-					if !ok {
-						if inks == nil {
-							inks = map[string]ui.Color{}
-						}
-						ink = a.syntaxColor(k, tok.class)
-						inks[tok.class] = ink
-					}
-					spans[i] = ui.Span{Text: tok.text, Font: mono, Size: size, Color: ink}
-				}
-				t = ui.RichText(c, spans...)
-			} else {
-				t = ui.Text(c, shown).Font(a.tspLook().mono).FontSize(a.tspCode(12)).TextColor(k.text)
-			}
-			t = a.selectable(t.FontFeatures(a.tspLook().monoFeatures...))
-			if wrap {
-				t.MinWidth(0)
-			} else {
-				t.NoWrap()
-			}
-		})
-		if more > 0 {
-			label := fmt.Sprintf("%d more lines", more)
-			if more == 1 {
-				label = "1 more line"
-			}
-			if open {
-				label = "Show less"
-			}
-			btn := ui.Text(c, label).FontSize(a.tspText(11)).TextColor(k.textMuted).Padding(2, 10, 6, 10).Cursor(ui.CursorPointer).Unselectable()
-			if btn.Hovered() {
-				btn.TextColor(k.text)
-			}
-			if btn.Clicked() {
-				if p.codeMore == nil {
-					p.codeMore = map[string]bool{}
-				}
-				p.codeMore[fmt.Sprintf("%d/%s", sf.Image, n.ID)] = !open
-				a.tspResized(p, sf, n.ID)
-			}
-		}
-	})
-	return block
 }

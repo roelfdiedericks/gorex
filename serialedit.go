@@ -166,60 +166,64 @@ func (s *serialForm) portNote(p serialport.Port) string {
 
 // serialFields draws the serial host's part of the host dialog: the port,
 // its speed and framing, and what typing sends.
-func (a *App) serialFields(c *ui.Context, k *colors, f *hostForm, row func(string, func()), help func(string)) {
+func (a *App) serialFields(c *ui.Context, k *colors, f *hostForm) {
 	s := &f.serial
 	if s.stop == nil {
 		a.watchPorts(f)
 	}
-	row("Name", func() {
-		placeholder := "taken from the port, such as COM13 · Prolific PL2303 · 115200"
-		if s.port.Path != "" {
-			c, _ := s.config()
-			placeholder = serialName(s.port, c.Baud)
-		}
-		ui.TextInput(c, &f.label).FillWidth().FontSize(13).Placeholder(placeholder)
-	})
-	row("Port", func() { a.portPicker(c, k, s) })
-	if s.listErr != "" {
-		help(s.listErr)
-	}
-	row("Speed", func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Select(c, &s.speed, speedNames()).Width(140)
-			if s.speed == customChoice {
-				ui.TextInput(c, &s.custom).Width(120).FontSize(13).Placeholder("74880")
-				ui.Text(c, "bits per second").FontSize(12).TextColor(k.textFaint)
+	row := func(label string, field func()) { formRow(c, k, label, field) }
+	formGroup(c, k, "Device", func() {
+		row("Name", func() {
+			placeholder := "Use the port name and speed"
+			if s.port.Path != "" {
+				cfg, _ := s.config()
+				placeholder = serialName(s.port, cfg.Baud)
 			}
+			ui.TextInput(c, &f.label).Label("Name").FillWidth().FontSize(13).Radius(7).Placeholder(placeholder)
 		})
-	})
-	row("Framing", func() {
-		presets := append(slices.Clone(serialport.Framings), customChoice)
-		if ui.Select(c, &s.framing, presets).MinWidth(140).Width(140).Changed() && s.framing != customChoice {
-			var cf serialport.Config
-			if serialport.ParseFraming(s.framing, &cf) {
-				s.setFraming(cf)
-			}
+		row("Port", func() { a.portPicker(c, k, s) })
+		if s.listErr != "" {
+			formHelp(c, k, s.listErr)
 		}
-	})
-	row("Data, parity, stop", func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			// The theme's selects are 140 wide at least, too wide for
-			// three in a row of short choices.
-			part := func(v *string, names []string, w float32) {
-				if ui.Select(c, v, names).MinWidth(w).Width(w).Changed() {
-					cf, _ := s.config()
+		row("Speed", func() {
+			prefsControls(c).Children(func() {
+				ui.Select(c, &s.speed, speedNames()).Label("Speed").Width(140)
+				if s.speed == customChoice {
+					ui.TextInput(c, &s.custom).Label("Custom speed").Width(110).FontSize(13).Placeholder("74880")
+				}
+				dialogText(c, k, "bits per second").FontSize(12)
+			})
+		})
+		row("Framing", func() {
+			presets := append(slices.Clone(serialport.Framings), customChoice)
+			if ui.Select(c, &s.framing, presets).Label("Framing").Width(140).Changed() && s.framing != customChoice {
+				var cf serialport.Config
+				if serialport.ParseFraming(s.framing, &cf) {
 					s.setFraming(cf)
 				}
 			}
-			part(&s.dataBits, dataBitsNames, 64)
-			part(&s.parity, parityNames, 96)
-			part(&s.stopBits, stopBitsNames, 72)
 		})
+		row("Data, parity, stop", func() {
+			prefsControls(c).Children(func() {
+				part := func(label string, v *string, names []string, w float32) {
+					if ui.Select(c, v, names).Label(label).Tooltip(label).MinWidth(w).Width(w).Changed() {
+						cf, _ := s.config()
+						s.setFraming(cf)
+					}
+				}
+				part("Data bits", &s.dataBits, dataBitsNames, 64)
+				part("Parity", &s.parity, parityNames, 96)
+				part("Stop bits", &s.stopBits, stopBitsNames, 72)
+			})
+		})
+		formHelp(c, k, "Most consoles use 115200 bits per second and 8N1 framing.")
 	})
-	row("Enter sends", func() { ui.Segmented(c, &s.enter, enterNames...) })
-	row("Backspace sends", func() { ui.Segmented(c, &s.backspace, backspaceNames...) })
-	row("Local echo", func() { ui.Switch(c, &s.echo) })
-	help("Most consoles use 115200 8N1, with Enter as CR and Backspace as DEL. Local echo shows what you type on a device that doesn't echo it.")
+	formGroup(c, k, "Keyboard", func() {
+		row("Enter sends", func() { ui.Segmented(c, &s.enter, enterNames...).Label("Enter sends") })
+		row("Backspace sends", func() { ui.Segmented(c, &s.backspace, backspaceNames...).Label("Backspace sends") })
+		row("Local echo", func() { ui.Switch(c, &s.echo).Label("Local echo") })
+		formHelp(c, k, "Use CR and DEL for most consoles. Turn on local echo if the device doesn't show what you type.")
+	})
 }
 
 // portPicker draws the port chosen, and on a click the ports to choose
@@ -254,8 +258,7 @@ func (a *App) portPicker(c *ui.Context, k *colors, s *serialForm) {
 		ui.Icon(c, icon("chevron-down")).Size(14, 14).TextColor(k.textMuted)
 	})
 	ui.PopoverBase(c, anchor, &s.pick, func(panel ui.Element) {
-		panel.Margin(4, 0, 0, 0).Width(fitWidth(c, 400)).Radius(10).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 12, 32, 0, k.shadowFocused)
+		floatingPanel(c, k, panel, true).Margin(4, 0, 0, 0).Width(fitWidth(c, 400))
 		if len(s.ports) == 0 {
 			ui.Text(c, "No serial ports found. Plug one in and it will show here.").FontSize(12.5).TextColor(k.textFaint).Padding(14)
 			return
@@ -265,11 +268,7 @@ func (a *App) portPicker(c *ui.Context, k *colors, s *serialForm) {
 				for _, p := range s.ports {
 					item := ui.Row(c.Key("port/"+p.Path)).Padding(5, 10).Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 						Role(ui.RoleButton).Label(p.Title() + " " + p.Path)
-					if p.Path == s.port.Path {
-						item.Background(k.panelSel)
-					} else if item.Hovered() {
-						item.Background(k.hover)
-					}
+					choiceHighlight(c, k, item, p.Path == s.port.Path)
 					if item.Clicked() {
 						s.port, s.pick = p, false
 					}

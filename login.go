@@ -102,48 +102,49 @@ func (a *App) loginDialog(c *ui.Context, k *colors) {
 	}
 	end := func(answer string, ok bool) { a.later(c, func() { a.endLogin(lp, answer, ok) }) }
 	open := true
-	title := "Log in to " + lp.host
+	head := dialogHeading{"key-round", "Log in to " + lp.host, c.Theme().Accent}
 	switch lp.Kind {
 	case askpass.HostKey:
-		title = "New host: " + lp.host
+		head = dialogHeading{"shield", "Verify the key for " + lp.host, c.Theme().Warning}
 	case askpass.Confirm, askpass.Notice:
-		title = lp.host
+		head = dialogHeading{"server", lp.host, c.Theme().Accent}
 	}
-	dialog(c, k, &open, 480, 0, func(box ui.Element) {
-		box.Padding(18, 20).Gap(12)
-		ui.Text(c, title).FontSize(14).FontWeight(700).TextColor(k.text)
-		ui.Text(c, strings.TrimSpace(lp.Text)).FontSize(12.5).TextColor(k.text).Selectable().LineHeight(1.45)
-		if lp.Again {
-			ui.Text(c, "That didn't work. Try again.").FontSize(12.5).TextColor(ui.Hex("#ef4444"))
-		}
-		if lp.Kind == askpass.Secret {
-			in := ui.TextInput(c, &a.loginText).Password().FillWidth().FontSize(13).AutoFocus()
-			if in.Submitted() {
-				end(a.loginText, true)
+	formDialog(c, k, &open, 520, head, func() {
+		prefsCard(c, k).Padding(14).Gap(10).Children(func() {
+			prompt := strings.TrimSpace(lp.Text)
+			message := dialogText(c, k, prompt).TextColor(k.text).Selectable()
+			if lp.Kind == askpass.HostKey {
+				message.Font(termFont.Family).FontSize(12.5)
 			}
-		}
-		dialogButtons(c, func() {
-			switch lp.Kind {
-			case askpass.HostKey:
-				if textButton(c, k, "Don't Connect").Clicked() {
-					end("no", true)
-				}
-				if textButton(c, k, "Trust and Connect").Clicked() {
-					end("yes", true)
-				}
-			case askpass.Notice:
-				if textButton(c, k, "Cancel").Clicked() {
-					end("", false)
-				}
-			default:
-				if textButton(c, k, "Cancel").Clicked() {
-					end("", false)
-				}
-				if textButton(c, k, "OK").Clicked() {
+			if lp.Again {
+				formError(c, k, "That didn't work. Try again.")
+			}
+			if lp.Kind == askpass.Secret {
+				in := ui.TextInput(c, &a.loginText).Label(prompt).Password().FillWidth().FontSize(14).AutoFocus()
+				if in.Submitted() {
 					end(a.loginText, true)
 				}
 			}
 		})
+		if lp.Kind == askpass.HostKey {
+			dialogText(c, k, "Compare the fingerprint with one you trust before connecting. If you can't verify it, choose Don't Connect.")
+		}
+	}, func() {
+		if lp.Kind == askpass.HostKey {
+			if ui.Button(c, "Don't Connect").Clicked() {
+				end("no", true)
+			}
+			if ui.Button(c, "Trust and Connect").Clicked() {
+				end("yes", true)
+			}
+			return
+		}
+		if ui.Button(c, "Cancel").Clicked() {
+			end("", false)
+		}
+		if lp.Kind != askpass.Notice && ui.PrimaryButton(c, "OK").Clicked() {
+			end(a.loginText, true)
+		}
 	})
 	if !open {
 		// Escape, or a click beside the dialog.

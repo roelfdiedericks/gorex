@@ -16,15 +16,23 @@ import (
 // smaller than the answer and set in from it; and a copy button at its
 // right while the pointer is over it.
 func (a *App) tspThought(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) ui.Element {
+	return a.drawThought(c, key, k, t, p, sf, n, railSeat{})
+}
+
+// The work fold seats a finished thought in the same section as a live
+// one. Only the leading steps held under the run's head are omitted.
+func (a *App) drawThought(c, key *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode, seat railSeat) ui.Element {
+	seat.current = a.tspCurrentThought == n.ID
 	head, body, collapsed := a.tspFold(p, sf, n)
 	look := a.thoughtLook(k)
 	size := look.size
-	// Unless Fold thinking is on, no thought folds, as in Tern: it stays
-	// open, and a finished one shows no heading. Not one omp hides while
-	// it streams (it sends it folded only while its thinking is hidden).
+	// Keep the supplied heading as Thinking becomes Thought. Removing
+	// its row here would move the rail just as the answer starts.
 	live := workLive(n)
 	hidden, _ := n.Props["collapsed"].(bool)
-	held := !a.tspLook().foldThinking && !(live && hidden)
+	// A heading-less thought reads inline throughout. Otherwise the
+	// entire body replaces an empty chevron as the first answer arrives.
+	held := !a.tspLook().foldThinking && !(head != nil && live && hidden)
 	if held {
 		collapsed = false
 	}
@@ -32,7 +40,7 @@ func (a *App) tspThought(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *P
 	showCopy := a.tspRevealing(c, p, sf, n.ID+"#copy", sec.Hovered())
 	copyText := ""
 	for _, b := range body {
-		if b.Kind == "md" {
+		if b.Kind == "md" && !workFlag(b, "hidden") {
 			copyText, _ = b.Props["text"].(string)
 		}
 	}
@@ -57,14 +65,24 @@ func (a *App) tspThought(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *P
 			a.services.WriteClipboard(copyText)
 		}
 	}
-	drawBody := func(indent float32) {
-		ui.Column(c.Key("body")).FillWidth().MinWidth(0).Padding(0, 0, 0, indent).Margin(4, 0, 2, 0).Italic().
+	drawBody := func() {
+		ui.Column(c.Key("body")).FillWidth().MinWidth(0).Margin(4, 0, 2, 0).Italic().
 			Children(func() {
 				was := a.tspThoughtBody
 				a.tspThoughtBody = look
 				for _, ch := range body {
+					if workFlag(ch, "hidden") {
+						continue
+					}
 					if ch.Kind == "md" {
-						a.tspRail(c, k, t, p, sf, n, ch, railSeat{current: a.tspCurrentThought == n.ID})
+						if seat.skip > 0 {
+							if units := a.railLen(p, sf, ch, live); seat.skip >= units {
+								seat.skip -= units
+								continue
+							}
+						}
+						a.tspRail(c, k, t, p, sf, n, ch, seat)
+						seat.skip, seat.joined = 0, true
 						continue
 					}
 					a.tspNode(c, k, t, p, sf, ch)
@@ -72,10 +90,10 @@ func (a *App) tspThought(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *P
 				a.tspThoughtBody = was
 			})
 	}
-	if held && !live {
+	if held && head == nil {
 		// No heading: the thought's steps, its Copy over their corner.
 		sec.Children(func() {
-			drawBody(0)
+			drawBody()
 			ui.Box(c.Key("corner")).Absolute().Top(0).Right(0).Children(copyButton)
 		})
 		return sec
@@ -107,10 +125,11 @@ func (a *App) tspThought(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *P
 			a.tspFoldHead(h, p, sf, n, collapsed)
 		}
 		h.Background(ui.Transparent)
+		a.tspHold(h)
 		if collapsed {
 			return
 		}
-		drawBody(16)
+		drawBody()
 	})
 	return sec
 }

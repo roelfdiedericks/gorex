@@ -54,6 +54,25 @@ func TestTSPMost(t *testing.T) {
 	}
 }
 
+func TestTSPDocPlainAndChange(t *testing.T) {
+	tr := tspTracker{on: true}
+	tr.feed([]byte(tspOpen))
+	source := "# Plan\r\n\r\n" + strings.Repeat("界", 24000)
+	doc := &TSPNode{Kind: "doc", Props: map[string]any{"text": source}}
+	lines := plain(doc)
+	if len(lines) != 3 || lines[0] != "# Plan" || lines[1] != "" || lines[2] != source[len("# Plan\r\n\r\n"):] {
+		t.Fatal("plain text lost document source")
+	}
+	ev, err := json.Marshal(map[string]any{"ev": "change", "sf": "s1", "id": "body", "text": source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := tr.event(ev)
+	if err != nil || string(wire) != "\x1b_tsp;e;"+string(ev)+"\x1b\\" {
+		t.Fatalf("full-source event lost at %d bytes: %v", len(wire), err)
+	}
+}
+
 func TestTSPTracker(t *testing.T) {
 	tr := tspTracker{on: true, cols: 100, cellW: 8, cellH: 16, dark: true}
 	// The hello is answered, before what follows it, and the messages
@@ -72,6 +91,21 @@ func TestTSPTracker(t *testing.T) {
 	}
 	if hello["r"] != "hello" || hello["cols"] != 100.0 || hello["dark"] != true || hello["credits"] != 2.0 {
 		t.Errorf("hello reply %v", hello)
+	}
+	features, _ := hello["features"].([]any)
+	if !slices.Contains(features, any("tray")) || !slices.Contains(features, any("jobs")) {
+		t.Errorf("the main thread cannot negotiate both tray and job lines: %v", features)
+	}
+	kinds, _ := hello["kinds"].([]any)
+	for _, kind := range []string{"json", "menu", "buttons", "doc"} {
+		if !slices.Contains(kinds, any(kind)) {
+			t.Errorf("hello lacks %s", kind)
+		}
+	}
+	for _, kind := range []string{"attachment", "web"} {
+		if slices.Contains(kinds, any(kind)) {
+			t.Errorf("advertised unsupported %s", kind)
+		}
 	}
 	tr.replies = nil
 

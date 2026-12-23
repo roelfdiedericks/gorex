@@ -93,8 +93,8 @@ func (a *App) tspHoverCardFor(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex
 	pinned := a.tspPinned
 	ui.Overlay(c, func() {
 		card := ui.Column(c.Key("tsp-hovercard")).AttachTo(el, ui.AnchorBottomLeft, ui.AnchorTopLeft).MarginY(6).
-			Gap(a.tspGap(8)).Padding(10, 12).Radius(10).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 8, 24, 0, k.shadowFocused).Font(a.tspLook().font)
+			Gap(a.tspGap(8)).Padding(10, 12).Font(a.tspLook().font)
+		floatingPanel(c, k, card, true)
 		if text {
 			card.Width(640).PassThrough()
 		} else {

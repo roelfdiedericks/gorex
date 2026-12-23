@@ -128,32 +128,32 @@ func (a *App) cantRunDialog(c *ui.Context, k *colors) {
 		})
 	}
 	open := true
-	dialog(c, k, &open, 500, 0, func(box ui.Element) {
-		box.Padding(18, 20).Gap(12)
-		ui.Text(c, "GoRex's server can't run on "+q.b.label()).FontSize(14).FontWeight(700).TextColor(k.text)
-		ui.Text(c, q.reason).FontSize(12.5).TextColor(k.text).Selectable().LineHeight(1.45)
-		var why strings.Builder
+	head := dialogHeading{"server", "GoRex's server can't run on " + q.b.label(), c.Theme().Warning}
+	formDialog(c, k, &open, 540, head, func() {
+		dialogNotice(c, k, "circle-x", strings.TrimSpace(q.reason), c.Theme().Warning)
 		if q.folders {
-			why.WriteString("Another folder on the host may allow programs to run. GoRex can try a few of your folders there (in /run/user, /var/tmp, /dev/shm and /tmp). ")
+			formGroup(c, k, "Try other folders", func() {
+				dialogText(c, k, "GoRex can look for a folder that allows programs to run in /run/user, /var/tmp, /dev/shm and /tmp. If none works, it will use plain SSH.")
+			})
 		}
-		if localSessions {
-			why.WriteString("With plain ssh, the host's tabs run ssh on this PC. GoRex doesn't show the host's files or git, and a tab's session ends when its connection ends. ")
-		} else {
-			why.WriteString("With plain ssh, the host's tabs run in GoRex's own ssh client. GoRex doesn't show the host's files or git, and a tab's session ends when its connection ends or when Android closes GoRex. ")
-		}
-		why.WriteString("GoRex remembers your choice for this host. You can change it in Host Settings.")
-		ui.Text(c, why.String()).FontSize(12.5).TextColor(k.textMuted).LineHeight(1.45)
-		dialogButtons(c, func() {
-			if textButton(c, k, "Cancel").Clicked() {
-				end(nil)
+		formGroup(c, k, "Connect with plain SSH", func() {
+			how := "This PC runs SSH in each tab. Sessions end when you disconnect."
+			if !localSessions {
+				how = "GoRex runs SSH in each tab. Sessions end when you disconnect or Android closes GoRex."
 			}
-			if textButton(c, k, "Connect with Plain ssh").Clicked() {
-				end(func() { a.goPlain(q.b, q.note) })
-			}
-			if q.folders && textButton(c, k, "Try Other Folders").Clicked() {
-				end(func() { a.findFolder(q.b, q.note) })
-			}
+			dialogText(c, k, how+" The file browser and Git features won't be available.")
 		})
+		dialogText(c, k, "GoRex remembers your choice. You can change it in Host Settings.").FontSize(12)
+	}, func() {
+		if ui.Button(c, "Cancel").Clicked() {
+			end(nil)
+		}
+		if ui.Button(c, "Connect with Plain SSH").Clicked() {
+			end(func() { a.goPlain(q.b, q.note) })
+		}
+		if q.folders && ui.PrimaryButton(c, "Try Other Folders").Clicked() {
+			end(func() { a.findFolder(q.b, q.note) })
+		}
 	})
 	if !open {
 		// Escape, or a click beside the dialog.

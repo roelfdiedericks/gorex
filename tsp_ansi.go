@@ -14,10 +14,23 @@ import (
 // escape sequences are dropped. base is the run's style before any SGR,
 // fg its color, which dim fades.
 func ansiSpans(s string, base ui.Span, pal *[16]ui.Color, bg ui.Color) []ui.Span {
-	var spans []ui.Span
-	cur := base
-	var fg, back ui.Color
-	var hasFg, hasBack, bold, dim, reverse bool
+	state := ansiState{cur: base}
+	spans, _ := state.append(nil, s, base, pal, bg)
+	return spans
+}
+
+// ansiState is the rendition at a byte boundary. Keep it between writes:
+// the next chunk can inherit colors, or complete a split escape sequence.
+type ansiState struct {
+	cur                                ui.Span
+	fg, back                           ui.Color
+	hasFg, hasBack, bold, dim, reverse bool
+}
+
+func (a *ansiState) append(spans []ui.Span, s string, base ui.Span, pal *[16]ui.Color, bg ui.Color) ([]ui.Span, int) {
+	cur, fg, back := a.cur, a.fg, a.back
+	hasFg, hasBack, bold, dim, reverse := a.hasFg, a.hasBack, a.bold, a.dim, a.reverse
+	consumed := len(s)
 	style := func() ui.Span {
 		sp := cur
 		f, b := base.Color, ui.Color{}
@@ -52,6 +65,7 @@ func ansiSpans(s string, base ui.Span, pal *[16]ui.Color, bg ui.Color) []ui.Span
 		spans = append(spans, sp)
 		text.Reset()
 	}
+parse:
 	for i := 0; i < len(s); i++ {
 		if s[i] != 0x1b {
 			if s[i] == '\r' {
@@ -61,6 +75,7 @@ func ansiSpans(s string, base ui.Span, pal *[16]ui.Color, bg ui.Color) []ui.Span
 			continue
 		}
 		if i+1 >= len(s) {
+			consumed = i
 			break
 		}
 		switch s[i+1] {
@@ -69,11 +84,16 @@ func ansiSpans(s string, base ui.Span, pal *[16]ui.Color, bg ui.Color) []ui.Span
 			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
 				j++
 			}
-			if j < len(s) && s[j] == 'm' {
+			if j == len(s) {
+				consumed = i
+				break parse
+			}
+			if s[j] == 'm' {
 				flush()
 				params := strings.Split(s[i+2:j], ";")
 				for p := 0; p < len(params); p++ {
-					n, _ := strconv.Atoi(strings.SplitN(params[p], ":", 2)[0])
+					param, _, _ := strings.Cut(params[p], ":")
+					n, _ := strconv.Atoi(param)
 					switch {
 					case n == 0:
 						cur = base
@@ -130,7 +150,11 @@ func ansiSpans(s string, base ui.Span, pal *[16]ui.Color, bg ui.Color) []ui.Span
 			for j < len(s) && s[j] != 0x07 && !(s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\') {
 				j++
 			}
-			if j < len(s) && s[j] == 0x1b {
+			if j == len(s) {
+				consumed = i
+				break parse
+			}
+			if s[j] == 0x1b {
 				j++
 			}
 			i = j
@@ -139,7 +163,8 @@ func ansiSpans(s string, base ui.Span, pal *[16]ui.Color, bg ui.Color) []ui.Span
 		}
 	}
 	flush()
-	return spans
+	*a = ansiState{cur, fg, back, hasFg, hasBack, bold, dim, reverse}
+	return spans, consumed
 }
 
 // ansiExtended reads the color of 38 or 48 from the parameters after it:

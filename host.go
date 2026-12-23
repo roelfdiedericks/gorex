@@ -143,8 +143,7 @@ func (a *App) hostChip(c *ui.Context, k *colors) {
 		})
 	})
 	ui.PopoverBase(c, chip, &a.hostOpen, func(panel ui.Element) {
-		panel.Margin(8, 0, 0, 0).Width(fitWidth(c, 560)).Radius(14).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 12, 32, 0, k.shadowFocused).Clip()
+		floatingPanel(c, k, panel, true).Margin(8, 0, 0, 0).Width(fitWidth(c, 560)).Clip()
 		// Taller than the window has room for under the title bar, as
 		// with many hosts, it scrolls.
 		s := ui.Scroll(c.Key("host-panel"))
@@ -520,14 +519,8 @@ func (a *App) hostsSection(c *ui.Context, k *colors) {
 				})
 				continue
 			}
-			// One row is blue: the one Enter switches to, else the
-			// window's own, which keeps its tick.
-			switch {
-			case i == picked, e.current && picked < 0:
-				row.Background(k.panelSel)
-			case row.Hovered():
-				row.Background(k.hover)
-			}
+			// Highlight what Enter switches to. The current host keeps its tick.
+			choiceHighlight(c, k, row, i == picked || e.current && picked < 0)
 			if i == picked && reveal {
 				row.ScrollIntoView()
 			}

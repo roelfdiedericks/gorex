@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -27,6 +28,17 @@ var tspLayoutLog = func() *log.Logger {
 	}
 	return log.New(f, "", log.Ltime|log.Lmicroseconds)
 }()
+
+// Sample at paint, not during the (possibly repeated) builds that see
+// the previous layout. Keep the content out of the log. This measures
+// view construction through transcript paint, not GPU presentation.
+func (a *App) traceTranscript(el ui.Element, held, following bool, image uint32, version uint64, y float32) {
+	frame, start := a.drawn, a.tspFrameStart
+	el.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+		tspLayoutLog.Printf("paint f=%d image=%d v=%d held=%t tail=%t anchor=%.2f y=%.2f h=%.2f us=%d",
+			frame, image, version, held, following, y, r.Y, r.H, time.Since(start).Microseconds())
+	})
+}
 
 // logSurfaceLayout logs a docked surface's layout in this frame when it
 // differs from the one logged last for the surface.

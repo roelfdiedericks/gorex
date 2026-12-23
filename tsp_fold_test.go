@@ -55,6 +55,10 @@ func wkPrompt(id string) *rex.TSPNode {
 	return &rex.TSPNode{ID: id, Kind: "col", Props: map[string]any{"role": "omp.user"}, Children: []*rex.TSPNode{wkWords(id+"-md", "do it", false)}}
 }
 
+func wkPicture(id, blob, name string) *rex.TSPNode {
+	return &rex.TSPNode{ID: id, Kind: "image", Props: map[string]any{"blob": blob, "alt": name}}
+}
+
 func wkMain(kids ...*rex.TSPNode) *rex.TSPNode {
 	return &rex.TSPNode{ID: "main", Kind: "col", Children: kids}
 }
@@ -132,6 +136,10 @@ func TestWorkRunWorksUntilItsAnswerOrTurnEnds(t *testing.T) {
 	}
 	if got := label(wkPrompt("u"), tool, wkReply("r", 3000, wkWords("w", "Buil", true))); got != "Working" {
 		t.Errorf("a run before an answer being written reads %q", got)
+	}
+	request := &rex.TSPNode{ID: "waiting", Kind: "section", Props: map[string]any{"role": "omp.assistant.request"}}
+	if got := label(wkPrompt("u"), tool, wkReply("r", 3000, request)); got != "Working" {
+		t.Errorf("the pending request closed the work: %q", got)
 	}
 	if got := label(wkPrompt("u"), tool, wkReply("r", 3000, wkWords("w", "Built.", false))); got != "Worked for 2.0s" {
 		t.Errorf("a run before its answer reads %q", got)
@@ -304,5 +312,196 @@ func TestWorkFoldDraws(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("Worked for 8.5s") || !tt.HasText("SECRET OUTPUT") {
 		t.Errorf("Fold work off still folds: %q", tt.Texts())
+	}
+}
+
+// The thought starts as the whole reply, then opens an answer. The
+// reader's disclosure choices still refer to that thought in both forms.
+func TestWorkFoldThoughtKeepsChoices(t *testing.T) {
+	a, _ := newTestApp(t)
+	p := a.tab().Focus
+	sf := &rex.Surface{ID: "s", Image: 1}
+	th := wkThought("reason", 2000, true)
+	reply := wkReply("answer", 1000, th)
+	main := wkMain(wkPrompt("user"), reply)
+	scan := a.workItems(p, sf, main)
+	it := scan.items[1]
+	p.flipWork(sf, "all/"+it.run.key())
+	p.flipWork(sf, "open/"+it.run.steps[0].first().ID)
+
+	th.Props["role"] = "omp.thinking"
+	words := wkWords("text", "The answer", true)
+	reply.Children = append(reply.Children, words)
+	for _, stream := range []bool{true, false} {
+		words.Props["stream"] = stream
+		reply.Rev++
+		main.Rev++
+		scan = a.workItems(p, sf, main)
+		r := scan.items[1].run
+		if scan.items[1].node != it.node || scan.owner[th.ID] != r.key() || !scan.taken[th.ID] ||
+			!p.workOpen(sf, "all/"+r.key()) || !p.workOpen(sf, "open/"+r.steps[0].first().ID) || r.working() != stream {
+			t.Fatalf("thought lost its place or disclosures as the answer streamed=%v: %v", stream, wkShape(scan))
+		}
+	}
+}
+
+// An old edit must invalidate the right boundary, even when the old
+// and new nodes have the same IDs and revision numbers.
+func TestWorkScanTailAndEarlierReplacement(t *testing.T) {
+	a, _ := newTestApp(t)
+	p := a.tab().Focus
+	sf := &rex.Surface{ID: "s", Image: 1}
+	old := wkTool("edit", "edit", "", 1000, 200, "+9")
+	old.Children = []*rex.TSPNode{wkPicture("pic1", "blob", "before.png")}
+	answer := wkReply("a", 1500, wkThought("old", 100, false), wkWords("done", "Done", false))
+	read := wkTool("read", "read", "", 3000, 100)
+	pic := wkPicture("pic2", "blob", "after.png")
+	read.Children = []*rex.TSPNode{pic}
+	tail := wkReply("b", 3200, wkWords("live", "Reading", true))
+	main := wkMain(wkPrompt("p"), old, answer, wkPrompt("q"), read, tail)
+	scan := a.workItems(p, sf, main)
+	first := scan.items[1].run
+	p.flipWork(sf, "open/edit")
+	tail.Children[0].Props["text"] = "Reading the result"
+	tail.Rev++
+	main.Rev++
+	scan = a.workItems(p, sf, main)
+	runs := wkRuns(scan)
+	if len(runs) != 2 || runs[0] != first || !runs[1].working() || !scan.taken["old"] ||
+		len(runs[1].shots) != 1 || runs[1].shots[0].node != pic || !p.workOpen(sf, "open/edit") {
+		t.Fatalf("updating a streaming reply lost earlier work or its pictures: %v", wkShape(scan))
+	}
+	// The picture belongs to the same read, now one step further down.
+	main.Children[4] = wkTool("start", "task", "start", 2300, 100)
+	main.Children = slices.Insert(main.Children, 5, read)
+	main.Rev++
+	scan = a.workItems(p, sf, main)
+	r := wkRuns(scan)[1]
+	if len(r.shots) != 1 || r.shots[0].step != 1 || r.shots[0].node != pic {
+		t.Fatalf("picture assigned to the wrong step: %+v", r.shots)
+	}
+	main.Children[1] = wkTool("edit", "edit", "", 1000, 300, "+2")
+	main.Children[2] = wkReply("a", 1800, wkWords("replacement", "Revised", false))
+	read.Children[0] = wkPicture("pic2", "other", "new.png")
+	read.Rev++
+	main.Rev++
+	scan = a.workItems(p, sf, main)
+	runs = wkRuns(scan)
+	if len(runs) != 2 || runs[0].stat.added != 2 || len(runs[0].shots) != 0 || scan.taken["old"] || scan.owner["old"] != "" ||
+		len(runs[1].shots) != 1 || runs[1].shots[0].name != "new.png" {
+		t.Fatalf("stale work after an earlier replacement: %v", wkShape(scan))
+	}
+	main.Children = main.Children[:2]
+	main.Rev++
+	scan = a.workItems(p, sf, main)
+	if got := wkShape(scan); !slices.Equal(got, []string{"p", "run:edit"}) || !scan.items[1].run.working() || scan.owner["read"] != "" {
+		t.Fatalf("truncation did not reopen just the remaining work: %v", got)
+	}
+}
+
+func TestWorkGalleryOrder(t *testing.T) {
+	first, again := wkPicture("one", "same", "first.png"), wkPicture("two", "same", "")
+	first.Props["href"] = "file:///tmp/first.png"
+	again.Children = []*rex.TSPNode{{ID: "name", Kind: "text", Props: map[string]any{"text": "copy.png"}}}
+	logo := wkPicture("mark", "same", "not a result")
+	logo.Props["builtin"] = "omp"
+	hidden := &rex.TSPNode{ID: "branch", Kind: "row", Props: map[string]any{"hidden": true}, Children: []*rex.TSPNode{wkPicture("secret", "hidden", "private")}}
+	read := wkTool("a", "read", "", 100, 50)
+	read.Children = []*rex.TSPNode{first, hidden, logo, wkPicture("no-id", "", "empty")}
+	card := wkTool("b", "read", "", 180, 25)
+	card.Kind, card.Children = "card", []*rex.TSPNode{again}
+	pics := &rex.TSPNode{ID: "pics", Kind: "col", Props: map[string]any{"role": "omp.reads"}, Children: []*rex.TSPNode{wkPicture("three", "other", "")}}
+	main := wkMain(read, card, wkReply("gallery", 210, pics, wkFooter("usage")),
+		wkReply("answer", 230, wkWords("answer-text", "Done.", false), wkPicture("four", "reply", "in answer")))
+	runs := wkRuns(workScanOf(main, false))
+	if len(runs) != 1 || len(runs[0].shots) != 3 {
+		t.Fatalf("unexpected gallery alongside %v", wkShape(workScanOf(main, false)))
+	}
+	shots := runs[0].shots
+	for i, want := range []string{"first.png", "copy.png", "Image"} {
+		if shots[i].name != want || shots[i].node != []*rex.TSPNode{first, again, pics.Children[0]}[i] {
+			t.Errorf("shot %d: %+v", i, shots[i])
+		}
+	}
+	if shots[0].path == "" || shots[1].path != "" || shots[0].blob != shots[1].blob {
+		t.Errorf("repeated content lost its individual targets: %+v", shots)
+	}
+}
+
+func TestWorkGalleryOwnersAndLateBlob(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.eff = builtin
+	p := a.tab().Focus
+	p.stream = new(rex.Stream)
+	read := wkTool("read", "read", "inspect pixels", 100, 50)
+	read.Props["collapsible"], read.Props["collapsed"] = true, true
+	inner := &rex.TSPNode{ID: "inner", Kind: "section", Props: map[string]any{
+		"collapsible": true, "collapsed": true, "head": "Source",
+	}}
+	pic := wkPicture("picture", "vector", "result.svg")
+	pic.Props["actions"] = map[string]any{"click": "open"}
+	inner.Children = []*rex.TSPNode{pic, wkWords("details", "Body visible", false)}
+	read.Children = []*rex.TSPNode{inner}
+	main := wkMain(read, wkReply("answer", 170, wkWords("text", "Done.", false)))
+	sf := &rex.Surface{ID: "s", Image: 7, Root: main}
+	events := tspTestEvents(a, p, sf)
+	tt := ui.NewTester(func(c *ui.Context) { a.tspNode(c, a.k, a.tab(), p, sf, main) }, 720, 650)
+	tt.Frame()
+	scan := p.workScans[sf.Image]
+	before := scan.items[0].rev
+	if !tt.HasText("result.svg") || tt.HasText("Body visible") || tt.HasText("View result.svg") {
+		t.Fatalf("missing label or mounted a hidden body: %v", tt.Texts())
+	}
+	a.tspStoreBlob("vector", "image/svg+xml", []byte(`<svg width="80" height="60" xmlns="http://www.w3.org/2000/svg"><rect width="80" height="60" fill="blue"/></svg>`))
+	tt.Frame()
+	if scan != p.workScans[sf.Image] || before == scan.items[0].rev {
+		t.Fatal("late bytes did not invalidate the culled measurement on the cached scan")
+	}
+	tspWaitBlobs(t, a)
+	check := func(inBody, showText bool) {
+		t.Helper()
+		tt.Frame()
+		count := 0
+		for _, label := range tt.Texts() {
+			if label == "View result.svg" {
+				count++
+			}
+		}
+		if count != 1 || tt.HasText("Body visible") != showText || scan.items[0].run.shots[0].body != inBody {
+			t.Fatalf("want one picture, body=%v, text=%v: %v", inBody, showText, tt.Texts())
+		}
+	}
+	check(false, false)
+	p.flipWork(sf, "all/read")
+	check(false, false)
+	p.flipWork(sf, "open/read")
+	check(false, false) // the step, but not its nested section, is open
+	p.folds = map[string]bool{"7/inner": false}
+	check(true, true)
+	p.folds["7/read"] = true
+	check(false, false)
+	read.Props["preview"] = "children"
+	check(false, true) // the preview still shows the explicitly opened text
+	if err := tt.Click("View result.svg"); err != nil {
+		t.Fatal(err)
+	}
+	if a.tspZoom == nil || a.tspZoom.name != "result.svg" || len(events()) != 0 {
+		t.Fatal("a thumbnail must open only the local viewer")
+	}
+	a.tspZoom = nil
+	delete(p.folds, "7/read")
+	read.Props["collapsed"] = false
+	off := builtin
+	off.OMP.FoldWork = new(false)
+	a.tsp = tspStyleOf(&off)
+	tt.Frame()
+	if tt.HasText("View result.svg") || !tt.HasText("Body visible") {
+		t.Fatalf("Fold work off retained a gallery: %q", tt.Texts())
+	}
+	replacement := *pic
+	inner.Children[0] = &replacement
+	p.mirror.Reset(&rex.SurfaceSet{Surfaces: []*rex.Surface{sf}})
+	if _, at := p.workGalleryFor(tspViewKey{sf.ID, sf.Image, pic.ID}, pic); at >= 0 {
+		t.Fatal("the viewer kept a replaced picture")
 	}
 }

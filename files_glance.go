@@ -144,8 +144,8 @@ func (a *App) drawGlance(c *ui.Context, k *colors, t *Tab, p *Pane, item string,
 	maxH := max(c.Root().Bounds().H*0.6, 160)
 	ui.Overlay(c, func() {
 		card := ui.Column(c.Key("file-glance")).AttachTo(row, ui.AnchorTopRight, ui.AnchorTopLeft).MarginX(12).
-			Width(glanceWidth).MaxHeight(maxH).Radius(10).Clip().Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 8, 24, 0, k.shadowFocused)
+			Width(glanceWidth).MaxHeight(maxH).Clip()
+		floatingPanel(c, k, card, true)
 		card.Children(func() {
 			head := ui.Row(c).Gap(8).Padding(8, 10, 8, 12).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 				Role(ui.RoleButton).Label("Open " + baseName(item)).Tooltip("Open")

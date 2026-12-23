@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 // TestFilePanel: a terminal tab's file panel opens on the terminal's
@@ -121,6 +122,110 @@ func TestFilePanel(t *testing.T) {
 	}
 	if st := a.snapshot().Tabs[a.active]; st.Files || st.Browser == nil {
 		t.Errorf("the layout of the hidden panel: files %v, browser %+v", st.Files, st.Browser)
+	}
+}
+
+// The popup has the keys before a press inside it, even without a web
+// view. The arrows follow the visible tree until the editor takes them.
+func TestFilePanelPopupKeys(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.eff = builtin
+	root := t.TempDir()
+	image := tspBlobPNG(t, 2, 2)
+	for _, name := range []string{"a/one.png", "b/closed.png", "c/two.png", "last.png", "edit.txt"} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		data := image
+		if name == "edit.txt" {
+			data = []byte("text")
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.toggleFiles()
+	panel := a.tab().Browser
+	a.pinRoot(panel, root)
+	b := panel.files
+	b.tree.Open.Add(filepath.Join(root, "a"))
+	b.tree.Open.Add(filepath.Join(root, "c"))
+	waitFor(t, tt, "the expanded folders", func() bool { return tt.HasText("one.png") && tt.HasText("two.png") })
+	check := func(name string) {
+		t.Helper()
+		want := filepath.Join(root, name)
+		if a.peek == nil || a.peek.view.path != want || b.row < 0 || b.tree.Item(b.row) != want {
+			t.Fatalf("want popup and selection on %s, got popup %+v, row %d", name, a.peek, b.row)
+		}
+	}
+	open := func() {
+		t.Helper()
+		if err := tt.Click("one.png"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		check("a/one.png")
+	}
+	key := func(k ui.Key) {
+		tt.Key(0, k)
+		tt.Frame()
+	}
+	open()
+	key(ui.KeyEscape)
+	if a.peek != nil {
+		t.Fatal("Escape without a click in the image left the popup open")
+	}
+
+	open()
+	key(ui.KeyLeft)
+	check("a/one.png")
+	tt.Key(ui.Shift, ui.KeyRight)
+	tt.Frame()
+	check("a/one.png")
+	key(ui.KeyRight)
+	check("c/two.png")
+	key(ui.KeyLeft)
+	check("a/one.png")
+	key(ui.KeyRight)
+	key(ui.KeyRight)
+	check("edit.txt")
+	waitFor(t, tt, "the text preview", func() bool { return a.peek.view.buf != nil })
+	key(ui.KeyRight)
+	check("last.png")
+	key(ui.KeyRight)
+	check("last.png")
+	key(ui.KeyLeft)
+	check("edit.txt")
+	waitFor(t, tt, "the editor", func() bool { return a.peek.view.buf != nil })
+
+	// Cancelling the switch keeps both the selection and the edit.
+	e := a.peek.view
+	e.buf.Edit(editor.Edit{Text: "new "})
+	defer func(old func(mygo.MessageOptions) (mygo.MessageResult, error)) { messageBox = old }(messageBox)
+	asked := 0
+	messageBox = func(mygo.MessageOptions) (mygo.MessageResult, error) {
+		asked++
+		return mygo.MessageResult{Button: unsavedCancel}, nil
+	}
+	key(ui.KeyRight)
+	check("edit.txt")
+	if asked != 1 || a.peek.view != e || e.buf.Line(0) != "new text" {
+		t.Fatalf("cancelled switch: asked %d, text %q", asked, e.buf.Line(0))
+	}
+
+	tt.ClickAt(450, 230)
+	key(ui.KeyHome)
+	key(ui.KeyLeft)
+	key(ui.KeyRight)
+	check("edit.txt")
+	if asked != 1 || e.state.CursorPos().Col != 1 {
+		t.Fatalf("arrows in the editor: asked %d, caret %+v", asked, e.state.CursorPos())
+	}
+	key(ui.KeyEscape)
+	check("edit.txt")
+	if asked != 2 {
+		t.Fatalf("Escape in the editor: asked %d times in all, want 2", asked)
 	}
 }
 

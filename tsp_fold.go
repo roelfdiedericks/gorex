@@ -94,15 +94,31 @@ func (s workStat) add(o workStat) workStat {
 // revision of its blocks and of what its head reads.
 type workRun struct {
 	steps      []*workStep
+	shots      []workShot
+	images     map[*rex.TSPNode]int // position of each occurrence, not each blob
 	took       float64
 	timed      bool
 	live, done bool
 	stat       workStat
-	base       uint64
+	base, fold uint64
 }
 
-// key is the run's first block's id, by which it is kept.
-func (r *workRun) key() string { return r.steps[0].nodes[0].ID }
+// A thought starts in a reply of its own. Once the answer arrives only
+// its sections belong to the run. Keep the same section as the anchor
+// for the reader's choices, the element tree and the cull measurement.
+func (s *workStep) first() *rex.TSPNode {
+	n := s.nodes[0]
+	if s.act == workThoughts && !workThought(n) {
+		for _, ch := range n.Children {
+			if workThought(ch) {
+				return ch
+			}
+		}
+	}
+	return n
+}
+
+func (r *workRun) key() string { return r.steps[0].first().ID }
 
 // working tells that the agent still works on the run.
 func (r *workRun) working() bool { return r.live && !r.done }
@@ -211,12 +227,34 @@ func (s *workStep) opens() bool {
 // replies their runs draw in their place; and owner, the run each block
 // of a run is in, by its key.
 type workScan struct {
-	main   *rex.TSPNode
-	rev    uint64
-	closed bool
-	items  []tspItem
-	taken  map[string]bool
-	owner  map[string]string
+	main    *rex.TSPNode
+	surface string
+	rev     uint64
+	closed  bool
+	items   []tspItem
+	taken   map[string]bool
+	owner   map[string]string
+
+	input     []workInput
+	content   map[*rex.TSPNode]workContent
+	galleries []int // item indices depending on late blob delivery
+	refold    bool
+}
+
+// A nonzero keep marks a boundary where no run is open or waiting
+// for the next answer. Everything through this input stands on its own.
+type workInput struct {
+	node *rex.TSPNode
+	rev  uint64
+	keep int
+}
+
+// These are the two recursive reads within a run. A tool's subtree
+// need not be visited again just because the answer after it grew.
+type workContent struct {
+	rev   uint64
+	stat  workStat
+	shots []workShot
 }
 
 // workScanner reads a main region into a workScan.
@@ -239,9 +277,52 @@ type workScanner struct {
 // workScanOf reads main, a transcript's main region, into its items;
 // archived tells that the transcript is closed, its work done.
 func workScanOf(main *rex.TSPNode, archived bool) *workScan {
-	sc := &workScanner{s: &workScan{main: main, rev: main.Rev, closed: archived, taken: map[string]bool{}, owner: map[string]string{}}, archived: archived}
+	s := &workScan{main: main, closed: archived, taken: map[string]bool{}, owner: map[string]string{}}
+	s.refresh()
+	return s
+}
+
+// refresh checks only top-level identities and subtree revisions up to
+// the first change. Resume at the preceding independent boundary: even
+// a late splice can reopen a waiting run or move a thought into it.
+func (s *workScan) refresh() int {
+	kids := s.main.Children
+	start, keep := 0, 0
+	for i := range min(len(kids), len(s.input)) {
+		in := s.input[i]
+		if in.node != kids[i] || in.rev != kids[i].Rev {
+			break
+		}
+		if in.keep != 0 {
+			start, keep = i+1, in.keep
+		}
+	}
+	for _, it := range s.items[keep:] {
+		if it.run != nil {
+			for _, st := range it.run.steps {
+				for _, n := range st.nodes {
+					delete(s.owner, n.ID)
+					delete(s.taken, n.ID)
+				}
+			}
+		}
+	}
+	s.items = slices.Delete(s.items, keep, len(s.items))
+	for i := start; i < len(s.input); i++ {
+		in := s.input[i]
+		if i >= len(kids) || kids[i] != in.node || in.rev != in.node.Rev {
+			delete(s.content, in.node)
+		}
+	}
+	s.input = slices.Delete(s.input, start, len(s.input))
+	for len(s.galleries) > 0 && s.galleries[len(s.galleries)-1] >= keep {
+		s.galleries = s.galleries[:len(s.galleries)-1]
+	}
+	s.rev = s.main.Rev
+	sc := &workScanner{s: s, archived: s.closed}
 	thinking := false
-	for _, n := range main.Children {
+	for _, n := range kids[start:] {
+		s.input = append(s.input, workInput{node: n, rev: n.Rev})
 		if n.Kind == "toast" {
 			// Shown over the transcript, not in it: neither part of a
 			// run nor an end of one.
@@ -319,6 +400,9 @@ func workScanOf(main *rex.TSPNode, archived bool) *workScan {
 		if len(sc.runs) > ran && sc.runs[ran].done {
 			sc.waiting = ran + 1
 		}
+		if len(sc.cur) == 0 && !sc.unfinished && sc.waiting == len(sc.runs) {
+			s.input[len(s.input)-1].keep = len(s.items)
+		}
 	}
 	sc.close(false, nil)
 	for _, r := range sc.runs {
@@ -332,7 +416,7 @@ func workScanOf(main *rex.TSPNode, archived bool) *workScan {
 		h = workHash(h, fmt.Sprint(r.live, r.done, r.timed, r.took))
 		r.base = h
 	}
-	return sc.s
+	return keep
 }
 
 // push adds step s to the run being read, which takes its place in the
@@ -423,9 +507,15 @@ func (sc *workScanner) close(done bool, next *rex.TSPNode) {
 		}
 	}
 	footer := false
-	for _, s := range steps {
+	for i, s := range steps {
 		for _, n := range s.nodes {
 			footer = footer || slices.ContainsFunc(n.Children, workFooter)
+			if n.Kind == "tool" || workOmpTool(n) != "" || workReplyShaped(n) && workCarried(n) {
+				stat := sc.s.collect(r, i, n)
+				if s.act == workCall && n == s.nodes[0] {
+					s.stat = stat
+				}
+			}
 		}
 		if s.act == workCall {
 			r.stat = r.stat.add(s.stat)
@@ -438,8 +528,52 @@ func (sc *workScanner) close(done bool, next *rex.TSPNode) {
 			sc.s.owner[n.ID] = key
 		}
 	}
-	sc.s.items[sc.at] = tspItem{node: steps[0].nodes[0], run: r}
+	sc.s.items[sc.at] = tspItem{node: steps[0].first(), run: r}
+	if len(r.shots) != 0 {
+		sc.s.galleries = append(sc.s.galleries, sc.at)
+	}
 	sc.runs = append(sc.runs, r)
+}
+
+func (s *workScan) collect(r *workRun, step int, n *rex.TSPNode) workStat {
+	tool := n.Kind == "tool" || workOmpTool(n) != ""
+	if len(n.Children) == 0 {
+		if tool {
+			return workStatOf(n)
+		}
+		return workStat{}
+	}
+	from := len(r.shots)
+	d, ok := s.content[n]
+	if !ok || d.rev != n.Rev {
+		d = workContent{rev: n.Rev}
+		if tool {
+			d.stat = workStatOf(n)
+		}
+		if status := workStr(n, "status"); !tool || status != "running" && status != "pending" {
+			var path [4]*rex.TSPNode
+			r.pictures(step, n, n, path[:0])
+		}
+	} else if len(d.shots) != 0 {
+		// A step may have changed position or taken in a wait. Rebind
+		// each occurrence, not just the first read of each blob.
+		if r.images == nil {
+			r.images = make(map[*rex.TSPNode]int)
+		}
+		for _, shot := range d.shots {
+			shot.step = step
+			r.images[shot.node] = len(r.shots)
+			r.shots = append(r.shots, shot)
+		}
+	}
+	if len(r.shots) > from {
+		d.shots = r.shots[from:]
+	}
+	if s.content == nil {
+		s.content = make(map[*rex.TSPNode]workContent)
+	}
+	s.content[n] = d
+	return d.stat
 }
 
 // workAt is the block step s starts at: the reply whose opening
@@ -538,7 +672,7 @@ func workCallOf(n *rex.TSPNode, title string) *workStep {
 	s := &workStep{
 		act: workCall, nodes: []*rex.TSPNode{n}, name: name,
 		status: workStr(n, "status"), access: workStr(n, "access"), expired: workFlag(n, "expired"),
-		body: len(n.Children) > 0, stat: workStatOf(n),
+		body: len(n.Children) > 0,
 	}
 	s.addTook(workNum(n, "took"))
 	if !outputWait {
@@ -762,7 +896,7 @@ func workAnswer(n *rex.TSPNode) bool {
 		if strings.HasPrefix(role, "omp.assistant.abort") || strings.HasPrefix(role, "omp.error") {
 			return false
 		}
-		if !workThought(k) && role != "omp.reads" && !workFooter(k) {
+		if !workThought(k) && role != "omp.reads" && role != "omp.assistant.request" && !workFooter(k) {
 			words = true
 		}
 	}
@@ -772,12 +906,16 @@ func workAnswer(n *rex.TSPNode) bool {
 // workStreams tells that reply n is still being written: a block of it
 // streams, or a thought of it does before its words.
 func workStreams(n *rex.TSPNode) bool {
-	words, live := false, false
+	words, live, waiting := false, false, false
 	for _, k := range n.Children {
 		if workFlag(k, "stream") {
 			return true
 		}
 		switch {
+		case workStr(k, "role") == "omp.assistant.request":
+			// A request taking a while is not an answer. Show its
+			// status without closing and then reopening the work.
+			waiting = true
 		case workThought(k):
 			live = live || workLive(k)
 		case !workFooter(k):
@@ -787,7 +925,7 @@ func workStreams(n *rex.TSPNode) bool {
 			words = true
 		}
 	}
-	return live && !words
+	return (live || waiting) && !words
 }
 
 // workCarried tells that block n goes with the step before it, adding
@@ -1000,25 +1138,53 @@ func (a *App) workItems(p *Pane, sf *rex.Surface, main *rex.TSPNode) *workScan {
 		p.workScans = map[uint32]*workScan{}
 	}
 	s := p.workScans[sf.Image]
-	if s == nil || s.main != main || s.rev != main.Rev || s.closed != sf.Closed {
+	from := 0
+	switch {
+	case s == nil || s.main != main || s.closed != sf.Closed || s.surface != sf.ID:
 		s = workScanOf(main, sf.Closed)
+		s.surface = sf.ID
 		p.workScans[sf.Image] = s
+	case s.rev != main.Rev:
+		from = s.refresh()
+	default:
+		from = len(s.items)
 	}
-	for i := range s.items {
+	if s.refold {
+		from, s.refold = 0, false
+	}
+	for i := from; i < len(s.items); i++ {
 		if r := s.items[i].run; r != nil {
-			h := r.base
-			if p.workOpen(sf, "all/"+r.key()) {
-				h = workHash(h, "all")
-			}
-			for _, st := range r.steps {
-				if p.workOpen(sf, "open/"+st.nodes[0].ID) {
-					h = workHash(h, st.nodes[0].ID)
-				}
-			}
-			s.items[i].rev = h
+			r.fold = r.revision(p, sf)
+			s.items[i].rev = r.fold
 		}
 	}
+	// Only galleries can change size on a decode without a frame op.
+	for _, i := range s.galleries {
+		r := s.items[i].run
+		h := r.fold
+		for j := range r.shots {
+			h = (h ^ a.tspBlobRev(r.shots[j].blob)) * 1099511628211
+		}
+		s.items[i].rev = h
+	}
 	return s
+}
+
+func (r *workRun) revision(p *Pane, sf *rex.Surface) uint64 {
+	h := r.base
+	if len(p.workFolds) == 0 {
+		return h
+	}
+	if p.workOpen(sf, "all/"+r.key()) {
+		h = workHash(h, "all")
+	}
+	for _, st := range r.steps {
+		id := st.first().ID
+		if p.workOpen(sf, "open/"+id) {
+			h = workHash(h, id)
+		}
+	}
+	return h
 }
 
 // workOpen tells whether the user opened a run's steps or a step of it
@@ -1029,6 +1195,9 @@ func (p *Pane) workOpen(sf *rex.Surface, key string) bool {
 
 // flipWork opens or folds back what key names (workOpen).
 func (p *Pane) flipWork(sf *rex.Surface, key string) {
+	if s := p.workScans[sf.Image]; s != nil {
+		s.refold = true
+	}
 	if p.workFolds == nil {
 		p.workFolds = map[string]bool{}
 	}
@@ -1064,25 +1233,24 @@ func workProject(r *workRun, all bool, opened func(*workStep) bool, inline bool,
 	working := r.working()
 	now := func(i int) bool { return working && i == len(r.steps)-1 || r.steps[i].live }
 	reads := func(i int) bool { return inline && r.steps[i].act == workThoughts }
-	count := func(i int) int {
-		if reads(i) && !now(i) {
-			return units(r.steps[i])
-		}
-		return 1
-	}
+	show, skip = make([]workShow, len(r.steps)), make([]int, len(r.steps))
 	extra := 0
 	if !all {
-		for i := range r.steps {
-			extra += count(i)
+		for i, s := range r.steps {
+			// Count each rail once; reuse these slots for skips below.
+			skip[i] = 1
+			if reads(i) && !now(i) {
+				skip[i] = units(s)
+			}
+			extra += skip[i]
 		}
-		extra = max(0, extra-(workRecent+1))
+		extra -= workRecent + 1
+		if extra < 2 {
+			extra = 0
+		}
 	}
-	if extra < 2 {
-		extra = 0
-	}
-	show, skip = make([]workShow, len(r.steps)), make([]int, len(r.steps))
 	for i, s := range r.steps {
-		n := count(i)
+		n := max(1, skip[i])
 		h := 0
 		if !now(i) {
 			h = min(extra, n)
@@ -1115,11 +1283,17 @@ var workingLabel = &rex.TSPNode{ID: "work-label", Kind: "text", Props: map[strin
 func (a *App) tspWorkRun(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, r *workRun) ui.Element {
 	key := r.key()
 	all := p.workOpen(sf, "all/"+key)
-	show, skip, held := workProject(r, all, func(s *workStep) bool { return p.workOpen(sf, "open/"+s.nodes[0].ID) },
+	show, skip, held := workProject(r, all, func(s *workStep) bool { return p.workOpen(sf, "open/"+s.first().ID) },
 		!a.tspLook().foldThinking, func(s *workStep) int { return a.workUnits(p, sf, s) })
 	col := ui.Column(c.Key("work-" + key)).FillWidth()
 	col.Children(func() {
 		a.workHead(c, k, p, sf, r, all)
+		if len(r.shots) != 0 {
+			prev := a.tspGallery
+			a.tspGallery = r
+			defer func() { a.tspGallery = prev }()
+			a.workPictures(c, k, t, p, sf, r, show)
+		}
 		if held > 0 && slices.ContainsFunc(show, func(s workShow) bool { return s != workGone }) {
 			a.workMore(c, k, p, sf, r, skip, held)
 		}
@@ -1127,45 +1301,52 @@ func (a *App) tspWorkRun(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surf
 			switch show[i] {
 			case workLine:
 				a.workLine(c, k, p, sf, s, false)
-			case workOpened:
-				a.workLine(c, k, p, sf, s, true)
-				a.workBlocks(c, k, t, p, sf, s, true)
-			case workNow:
-				a.workBlocks(c, k, t, p, sf, s, false)
-			case workInline:
-				a.workInline(c, k, t, p, sf, s, skip[i])
+			case workOpened, workNow, workInline:
+				if show[i] == workOpened {
+					a.workLine(c, k, p, sf, s, true)
+				}
+				a.workBlocks(c, k, t, p, sf, s, show[i], skip[i])
 			}
 		}
 	})
 	return col
 }
 
-// workSections are the thought sections of thoughts step s: its thought
-// sections, or those of its replies.
-func workSections(s *workStep) []*rex.TSPNode {
-	var secs []*rex.TSPNode
+// thoughts visits the sections whether still inside a thought-only
+// reply or already split from the answer.
+func (s *workStep) thoughts(yield func(*rex.TSPNode) bool) {
 	for _, n := range s.nodes {
+		if workFlag(n, "hidden") {
+			continue
+		}
 		if workThought(n) {
-			secs = append(secs, n)
+			if !yield(n) {
+				return
+			}
 			continue
 		}
 		for _, ch := range n.Children {
-			if workThought(ch) {
-				secs = append(secs, ch)
+			if workThought(ch) && !workFlag(ch, "hidden") && !yield(ch) {
+				return
 			}
 		}
 	}
-	return secs
 }
 
 // workUnits is how many steps the text of thoughts step s reads.
 func (a *App) workUnits(p *Pane, sf *rex.Surface, s *workStep) int {
 	n := 0
-	for _, sec := range workSections(s) {
-		for _, ch := range sec.Children {
-			if ch.Kind == "md" {
-				n += a.railLen(p, sf, ch, workLive(sec))
-			}
+	for sec := range s.thoughts {
+		n += a.thoughtUnits(p, sf, sec)
+	}
+	return max(1, n)
+}
+
+func (a *App) thoughtUnits(p *Pane, sf *rex.Surface, sec *rex.TSPNode) int {
+	n := 0
+	for _, ch := range sec.Children {
+		if ch.Kind == "md" && !workFlag(ch, "hidden") {
+			n += a.railLen(p, sf, ch, workLive(sec))
 		}
 	}
 	return max(1, n)
@@ -1175,36 +1356,29 @@ func (a *App) workUnits(p *Pane, sf *rex.Surface, s *workStep) int {
 // text, but the first skip, which the head holds; the first shown marked
 // by a brain.
 func (a *App) workInline(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, s *workStep, skip int) {
-	ui.Column(c.Key("inline-" + s.nodes[0].ID)).FillWidth().Margin(0, 0, a.tspGap(2), 0).Italic().Children(func() {
-		was, wasDraw := a.tspThoughtBody, a.tspWorkDraw
-		// The size of the run's lines, as Tern's.
-		look := a.thoughtLook(k)
-		look.size = a.tspText(13)
-		a.tspThoughtBody, a.tspWorkDraw = look, true
-		shown := false
-		for _, sec := range workSections(s) {
-			live := workLive(sec)
-			for _, ch := range sec.Children {
-				if ch.Kind != "md" {
-					continue
-				}
-				if n := a.railLen(p, sf, ch, live); skip >= n {
-					skip -= n
-					continue
-				}
-				a.tspRail(c, k, t, p, sf, sec, ch, railSeat{skip: skip, inline: true, joined: shown, current: a.tspCurrentThought == sec.ID})
-				skip, shown = 0, true
+	seat := railSeat{inline: true, skip: skip}
+	for sec := range s.thoughts {
+		if seat.skip > 0 {
+			if n := a.thoughtUnits(p, sf, sec); seat.skip >= n {
+				seat.skip -= n
+				continue
 			}
 		}
-		a.tspThoughtBody, a.tspWorkDraw = was, wasDraw
-	})
+		if role := workStr(sec, "role"); sec.Kind == "section" && (role == "omp.thinking" || role == "omp.thinking.live") {
+			el := a.drawThought(c, c.Key("n-"+sec.ID), k, t, p, sf, sec, seat)
+			a.tspHold(el)
+		} else {
+			a.tspNode(c, k, t, p, sf, sec)
+		}
+		seat.skip, seat.joined = 0, true
+	}
 }
 
 // workRow starts a line of a run: its head, the held steps' icons, a
 // step's line, quiet, lit under the pointer; a click on it does what
 // flip names, with a pointer and a disclosure for assistive technology
 // (open), when it does something.
-func (a *App) workRow(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, key string, h float32, flip string, open bool) ui.Element {
+func (a *App) workRow(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, key string, h float32, flip string, open bool, draw func(ui.Element, ui.Color)) {
 	row := ui.Row(c.Key(key)).Gap(4).AlignItems(ui.Center).FillWidth().MinHeight(h).Padding(0, 6).Margin(0, -6, 0, -6).Radius(7).Unselectable()
 	if flip != "" && !sf.Closed {
 		row.Cursor(ui.CursorPointer).Role(ui.RoleDisclosure).Expanded(open).
@@ -1212,24 +1386,24 @@ func (a *App) workRow(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, key st
 		if row.Hovered() {
 			row.Background(k.text.Alpha(0.03))
 		}
-		if row.Clicked() && !a.tspLinkClicked {
-			p.flipWork(sf, flip)
-		}
 	}
 	a.tspHold(row)
-	return row
+	ink := k.textMuted
+	if row.Hovered() {
+		ink = k.text
+	}
+	row.Children(func() { draw(row, ink) })
+	if flip != "" && !sf.Closed && row.Clicked() && !a.tspLinkClicked {
+		p.flipWork(sf, flip)
+		c.Invalidate()
+	}
 }
 
 // workHead draws run r's head: "Working" shimmering while the agent
 // works on it, else how long it took; the lines its tools changed; the
 // chevron, down while every step shows.
 func (a *App) workHead(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, r *workRun, all bool) {
-	h := a.workRow(c, k, p, sf, "head", 24, "all/"+r.key(), all)
-	ink := k.textMuted
-	if h.Hovered() {
-		ink = k.text
-	}
-	h.Children(func() {
+	a.workRow(c, k, p, sf, "head", 24, "all/"+r.key(), all, func(_ ui.Element, ink ui.Color) {
 		if r.working() && !sf.Closed {
 			a.tspShimmer(c, c.Key("label"), k, sf, workingLabel)
 		} else {
@@ -1244,12 +1418,7 @@ func (a *App) workHead(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, r *wo
 // each), each kind once in the order they first come, and how many it
 // holds; a click shows them.
 func (a *App) workMore(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, r *workRun, skip []int, held int) {
-	row := a.workRow(c, k, p, sf, "more", 26, "all/"+r.key(), false)
-	ink := k.textMuted
-	if row.Hovered() {
-		ink = k.text
-	}
-	row.Children(func() {
+	a.workRow(c, k, p, sf, "more", 26, "all/"+r.key(), false, func(_ ui.Element, ink ui.Color) {
 		var seen []string
 		for i, s := range r.steps {
 			if skip[i] == 0 || len(seen) == workIcons {
@@ -1269,19 +1438,14 @@ func (a *App) workMore(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, r *wo
 // the lines it changed; and under the pointer its command and time and
 // the chevron, which shows too while it is open.
 func (a *App) workLine(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, s *workStep, open bool) {
-	id := s.nodes[0].ID
+	id := s.first().ID
 	flip := ""
 	if s.opens() {
 		flip = "open/" + id
 	}
-	row := a.workRow(c, k, p, sf, "line-"+id, 26, flip, open)
-	hot := row.Hovered()
-	ink := k.textMuted
-	if hot {
-		ink = k.text
-	}
-	row.Gap(8)
-	row.Children(func() {
+	a.workRow(c, k, p, sf, "line-"+id, 26, flip, open, func(row ui.Element, ink ui.Color) {
+		hot := row.Hovered()
+		row.Gap(8)
 		ic := k.textMuted
 		if s.status == "error" || s.status == "failed" {
 			ic = k.attention
@@ -1307,8 +1471,15 @@ func (a *App) workLine(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, s *wo
 		}
 		look := a.tspLook()
 		if s.cmd != "" && s.act != workThoughts {
-			cmd := ui.Text(c.Key("cmd"), s.cmd).Font(look.mono).FontFeatures(look.monoFeatures...).FontSize(a.tspText(11.5)).
-				TextColor(k.textFaint).SingleLine().Shrink(1).MinWidth(0)
+			var cmd ui.Element
+			linked := false
+			if s.act == workCall && workStr(s.first(), "command") == "" && (bare || hot) {
+				cmd, linked = a.tspFileTarget(c.Key("cmd"), k, p, s.first(), true)
+			}
+			if !linked {
+				cmd = ui.Text(c.Key("cmd"), s.cmd).Font(look.mono).FontFeatures(look.monoFeatures...).FontSize(a.tspText(11.5)).
+					TextColor(k.textFaint).SingleLine().Shrink(1).MinWidth(0)
+			}
 			if !bare && !hot {
 				cmd.Opacity(0)
 			}
@@ -1374,10 +1545,17 @@ func (a *App) workIcon(c *ui.Context, k *colors, name string, col ui.Color) {
 // workBlocks draws step s's blocks whole: the waits it took in only once
 // it is opened, and then what its blocks fold away open (its thoughts, a
 // tool's hidden body) unless the user folded it.
-func (a *App) workBlocks(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, s *workStep, open bool) {
-	ui.Column(c.Key("blocks-"+s.nodes[0].ID)).Gap(a.tspGap(8)).FillWidth().Margin(a.tspGap(4), 0, a.tspGap(4), 0).Children(func() {
+func (a *App) workBlocks(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, s *workStep, show workShow, skip int) {
+	col := ui.Column(c.Key("blocks-"+s.first().ID)).Gap(a.tspGap(8)).FillWidth().Margin(a.tspGap(4), 0, a.tspGap(4), 0)
+	col.Children(func() {
 		was, wasOpen := a.tspWorkDraw, a.tspUnfold
 		a.tspWorkDraw = true
+		defer func() { a.tspWorkDraw, a.tspUnfold = was, wasOpen }()
+		if show == workInline {
+			a.workInline(c, k, t, p, sf, s, skip)
+			return
+		}
+		open := show == workOpened
 		if open {
 			a.tspUnfold = map[string]bool{}
 			for _, n := range s.nodes {
@@ -1395,9 +1573,19 @@ func (a *App) workBlocks(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surf
 			if !open && slices.Contains(s.waits, i) {
 				continue
 			}
-			a.tspNode(c, k, t, p, sf, n)
+			// The reply wrapper will disappear from this step when it
+			// gains words. Seat its sections here from the first frame.
+			if s.act == workThoughts && workPart(n) == "reply" && !workCarried(n) {
+				was := a.tspShowTools
+				a.tspShowTools = a.tspRevealing(c, p, sf, n.ID, col.Hovered())
+				for _, ch := range n.Children {
+					a.tspNode(c, k, t, p, sf, ch)
+				}
+				a.tspShowTools = was
+			} else {
+				a.tspNode(c, k, t, p, sf, n)
+			}
 		}
-		a.tspWorkDraw, a.tspUnfold = was, wasOpen
 	})
 }
 

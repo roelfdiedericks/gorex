@@ -22,9 +22,10 @@ import (
 // window; the pane it is over, which has the focus back as it closes;
 // and whether it fills the window.
 type filePeek struct {
-	view *fileView
-	over *Pane
-	big  bool
+	view  *fileView
+	over  *Pane
+	big   bool
+	panel *browserState // the file panel to step through, nil for other openers
 }
 
 // tspCodeLinker makes the code of a pane's messages that names a file of
@@ -203,9 +204,9 @@ func (a *App) openFileBy(p *Pane, path string, ctrl bool) *fileView {
 
 // fileLink makes el, a file's name, open the file on a click, as the
 // settings say, with a menu to open it either way or copy its path; at
-// the lines marks gives, when there is marks. It reports whether el was
-// clicked.
-func (a *App) fileLink(el ui.Element, p *Pane, path string, marks func() *lineMarks) bool {
+// the lines marks gives, when there are marks. A surrounding disclosure
+// handles the click only after its children have had their turn.
+func (a *App) fileLink(el ui.Element, p *Pane, path string, marks func() *lineMarks) {
 	mark := func(e *fileView) {
 		if marks != nil {
 			a.markLines(e, marks())
@@ -223,11 +224,10 @@ func (a *App) fileLink(el ui.Element, p *Pane, path string, marks func() *lineMa
 			a.copyLink(path)
 		}
 	})
-	if !el.Clicked() {
-		return false
+	if el.Clicked() {
+		a.tspLinkClicked = true
+		mark(a.openFileBy(p, path, el.ClickModifiers()&(ui.Ctrl|ui.Cmd) != 0))
 	}
-	mark(a.openFileBy(p, path, el.ClickModifiers()&(ui.Ctrl|ui.Cmd) != 0))
-	return true
 }
 
 // fileHow names what a click setting does, for a tooltip.
@@ -369,18 +369,32 @@ func (a *App) drawPeek(c *ui.Context, k *colors) {
 		}
 		place := ui.Row(c.Key("peek-place")).Absolute().Left(0).Right(0).Top(titleH).Bottom(0).Justify(ui.Center).AlignItems(ui.Center).PassThrough()
 		place.Children(func() {
-			card := ui.Column(c.Key("peek")).Width(w).Height(h).Radius(cardR).Clip().
-				Background(k.cardFocused).Border(1, k.cardBorderFocused).
-				Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28))
+			card := floatingPanel(c, k, ui.Column(c.Key("peek")), false).Width(w).Height(h).Clip()
 			card.Children(func() {
-				ui.Column(c.Key("peek-file")).Grow(1).MinHeight(0).FillWidth().Children(func() {
+				file := ui.Column(c.Key(pk.view.path)).Grow(1).MinHeight(0).FillWidth()
+				hint := "Click outside or press Esc to close."
+				if pk.panel != nil {
+					// Start each file on the popup, not the tree behind it
+					// or a text caret. A click in the editor takes the keys.
+					file.Focusable().FocusRing(false).AutoFocus()
+					hint = "←/→ Previous or next file · " + hint
+				}
+				file.Children(func() {
 					a.fileViewUI(c, k, pk.view, a.peekHost(pk))
 				})
-				ui.Text(c.Key("peek-hint"), "Click outside or press Esc to close.").FontSize(11.5).TextColor(k.textMuted).TextAlign(ui.Center).FillWidth().
+				ui.Text(c.Key("peek-hint"), hint).FontSize(11.5).TextColor(k.textMuted).TextAlign(ui.Center).FillWidth().
 					Padding(6, 12).BorderWidth(1, 0, 0, 0).BorderColor(k.cardBorder).Shrink(0)
 			})
-			if card.Shortcut(0, ui.KeyEscape) {
+			if card.OverlayShortcut(0, ui.KeyEscape) {
 				a.later(c, a.closePeek)
+			}
+			if pk.panel != nil {
+				if card.OverlayShortcut(0, ui.KeyLeft) {
+					a.later(c, func() { a.stepPeek(pk, -1) })
+				}
+				if card.OverlayShortcut(0, ui.KeyRight) {
+					a.later(c, func() { a.stepPeek(pk, 1) })
+				}
 			}
 		})
 	})

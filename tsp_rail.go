@@ -20,10 +20,9 @@ import (
 // the parser..." while the model works at length, often the same line
 // several times in a row. The rail reads them alike:
 //   - a bold title opens a step, the paragraphs after it its body;
-//   - any other paragraph is a step of its own, "Still " opening it left
-//     out;
-//   - a step said again right after itself is one step, its repeats never
-//     shown, a ring and how many times it was said after its head;
+//   - any other paragraph is a step of its own;
+//   - completed repeats of a step are counted with a ring after its head.
+//     A live prefix isn't a repeat, even if it starts with "Still ";
 //   - anything else (code, a list, a table) belongs to the step before.
 //
 // Each step is a dot on a line and its head. Unless Fold thinking is on,
@@ -46,12 +45,8 @@ const (
 	railBlock
 )
 
-// railStill is what a model opens a paragraph with while it goes on with
-// the same work, which the rail leaves out.
-const railStill = "Still "
-
-// railChunk is a chunk of a thought's text: its source, what it is, and
-// the md node that draws it as the rail shows it ("Still " left out).
+// railChunk is a chunk of a thought's text, its kind and the md node
+// that draws it. Repetition is compared separately from displayed text.
 type railChunk struct {
 	src  string
 	line railLine
@@ -92,42 +87,47 @@ func (s railStep) folds() bool {
 type railText struct {
 	text   string
 	live   bool
+	tail   int // byte offset of the only chunk an append can still change
 	chunks []railChunk
 	steps  []railStep
 }
 
 // railChunks cuts a thought's text into its chunks: paragraphs and the
 // other blocks between blank lines, a fenced code block whole.
-func railChunks(text string) []string {
-	var chunks, cur []string
+func railChunks(text string) (chunks []string, tail int) {
+	start, at := -1, 0
 	fence := ""
-	flush := func() {
-		if len(cur) > 0 {
-			chunks = append(chunks, strings.Join(cur, "\n"))
-			cur = nil
+	flush := func(end int) {
+		if start >= 0 {
+			chunks = append(chunks, text[start:end])
+			tail, start = start, -1
 		}
 	}
 	for l := range strings.SplitSeq(text, "\n") {
 		t := strings.TrimSpace(l)
 		switch {
 		case fence != "":
-			cur = append(cur, l)
 			if strings.HasPrefix(t, fence) {
 				fence = ""
-				flush()
+				flush(at + len(l))
 			}
 		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
-			flush()
-			fence = t[:3]
-			cur = append(cur, l)
+			flush(at - 1)
+			fence, start = t[:3], at
 		case t == "":
-			flush()
-		default:
-			cur = append(cur, l)
+			flush(at - 1)
+		case start < 0:
+			start = at
+			// A title may be followed by its body on the very next
+			// line. Don't turn both back into the preceding step.
+			if _, ok := railTitleOf(l); ok {
+				flush(at + len(l))
+			}
 		}
+		at += len(l) + 1
 	}
-	flush()
-	return chunks
+	flush(len(text))
+	return chunks, tail
 }
 
 // railLineOf is what finished chunk src is: a bold title alone on its
@@ -136,11 +136,12 @@ func railLineOf(src string) railLine {
 	if _, ok := railTitleOf(src); ok {
 		return railTitle
 	}
-	for l := range strings.SplitSeq(src, "\n") {
-		t := strings.TrimLeft(l, " ")
-		if len(l)-len(t) >= 4 || railBlockLine(t) {
-			return railBlock
-		}
+	// A list or quote added below prose doesn't move that prose to
+	// the preceding step.
+	first, _, _ := strings.Cut(src, "\n")
+	t := strings.TrimLeft(first, " ")
+	if len(first)-len(t) >= 4 || railBlockLine(t) {
+		return railBlock
 	}
 	return railProse
 }
@@ -184,90 +185,102 @@ func railOpening(src string) (string, bool) {
 	return strings.TrimSpace(w), true
 }
 
-// railCut is how many bytes the rail leaves out at the start of chunk src:
-// "Still " opening a paragraph that says more.
-func railCut(src string, line railLine) int {
-	if rest, ok := strings.CutPrefix(src, railStill); ok && line == railProse && strings.TrimSpace(rest) != "" {
-		return len(railStill)
+// A marker still being typed belongs with the previous step, just
+// like the list, rule or fence it may introduce. Its text still draws.
+func railMarker(src string) bool {
+	t := strings.TrimLeft(src, " \t")
+	switch t {
+	case "-", "--", "+", "*", "**", "_", "__", "`", "``", "~", "~~":
+		return true
 	}
-	return 0
-}
-
-// railShown is chunk src as the rail draws it: without its first cut
-// bytes, the letter after them a capital.
-func railShown(src string, cut int) string {
-	rest := src[cut:]
-	if cut > 0 && rest != "" && rest[0] >= 'a' && rest[0] <= 'z' {
-		return string(rest[0]-'a'+'A') + rest[1:]
+	d := strings.TrimRight(t, "0123456789")
+	if d == "" {
+		return t != ""
 	}
-	return rest
+	if len(t) > 1 && (t[len(t)-1] == '.' || t[len(t)-1] == ')') {
+		return strings.TrimRight(t[:len(t)-1], "0123456789") == ""
+	}
+	return false
 }
 
 // railSaid is what a paragraph says when it repeats: itself without the
 // "Still " opening it or the . or … closing it.
 func railSaid(src string) string {
 	s := strings.TrimSpace(src)
-	s = strings.TrimPrefix(s, railStill)
+	s = strings.TrimPrefix(s, "Still ")
 	return strings.TrimRight(strings.TrimRight(s, ".…"), " \t")
 }
 
-// railBegins tells that says begins head, the case of their first
-// letters aside.
-func railBegins(head, says string) bool {
-	if len(says) > len(head) || !utf8.ValidString(head[:len(says)]) {
-		return false
-	}
-	h, s := head[:len(says)], says
-	if h == "" || s == "" {
-		return h == s
-	}
-	return strings.EqualFold(h[:1], s[:1]) && h[1:] == s[1:]
+// Ignore the case of the first letter after a possible "Still ".
+func railRepeat(head, says string) bool {
+	_, h := utf8.DecodeRuneInString(head)
+	_, s := utf8.DecodeRuneInString(says)
+	return h > 0 && s > 0 && head[h:] == says[s:] && strings.EqualFold(head[:h], says[:s])
 }
 
-// railSteps groups chunks into steps; the last chunk is a stream's
-// unfinished tail when live.
-func railSteps(chunks []railChunk, live bool) []railStep {
-	var steps []railStep
+// Regroup only the growing tail. Undo its previous contribution first:
+// a head, a body chunk, or a repeat completed by a blank line.
+func (r *railText) group(keep int, live bool) {
+	chunks, steps := r.chunks, r.steps
 	var head string
-	hasHead := false
-	for i, ch := range chunks {
-		tail := live && i == len(chunks)-1
-		line, says, has := ch.line, "", false
-		switch ch.line {
-		case railTitle:
-			says, has = railTitleOf(ch.src)
-		case railProse:
-			if w, ok := railOpening(ch.src); ok && tail {
-				line, says, has = railTitle, w, true
-			} else {
-				says, has = railSaid(ch.src), true
+	if keep == 0 {
+		steps = steps[:0]
+	} else {
+		last := &steps[len(steps)-1]
+		if last.head == keep {
+			steps = steps[:len(steps)-1]
+			last = &steps[len(steps)-1]
+		} else {
+			j := len(last.rest) - 1
+			if last.rest[j].again {
+				last.n--
 			}
+			last.rest = last.rest[:j]
 		}
-		// A stream that has typed no more than "Still " says nothing yet.
-		typingStill := tail && line == railProse && strings.HasPrefix(railStill, strings.TrimLeft(ch.src, " \t"))
-		if len(steps) == 0 {
-			steps = append(steps, railStep{head: i, title: line == railTitle, n: 1})
-			head, hasHead = says, has
-			continue
-		}
-		step := &steps[len(steps)-1]
-		saidAgain := has && hasHead && len(head) == len(says) && railBegins(head, says)
-		again := typingStill || line != railBlock && step.title == (line == railTitle) &&
-			(saidAgain || tail && has && hasHead && railBegins(head, says))
-		switch {
-		case again:
-			if saidAgain {
-				step.n++
-			}
-			step.rest = append(step.rest, railRest{i, true})
-		case line == railBlock || line == railProse && step.title:
-			step.rest = append(step.rest, railRest{i, false})
-		default:
-			steps = append(steps, railStep{head: i, title: line == railTitle, n: 1})
-			head, hasHead = says, has
+		ch := chunks[last.head]
+		if last.title {
+			head, _ = railTitleOf(ch.src)
+		} else if ch.line == railProse {
+			head = railSaid(ch.src)
 		}
 	}
-	return steps
+	for i := keep; i < len(chunks); i++ {
+		ch := chunks[i]
+		tail := live && i == len(chunks)-1
+		line, says := ch.line, ""
+		switch line {
+		case railTitle:
+			says, _ = railTitleOf(ch.src)
+		case railProse:
+			if tail && railMarker(ch.src) {
+				line = railBlock
+			} else if tail {
+				if _, ok := railOpening(ch.src); ok {
+					line = railTitle
+				}
+			} else {
+				says = railSaid(ch.src)
+			}
+		}
+		if len(steps) > 0 {
+			step := &steps[len(steps)-1]
+			switch {
+			case !tail && step.title == (line == railTitle) && railRepeat(head, says):
+				step.n++
+				step.rest = append(step.rest, railRest{i, true})
+				continue
+			case line == railBlock || line == railProse && step.title:
+				step.rest = append(step.rest, railRest{i, false})
+				continue
+			}
+		}
+		steps = append(steps, railStep{head: i, title: line == railTitle, n: 1})
+		head = says
+	}
+	if len(r.steps) > len(steps) {
+		clear(r.steps[len(steps):])
+	}
+	r.steps = steps
 }
 
 // railOf is md, the text of a thought on surface sf, read as a rail: read
@@ -275,24 +288,52 @@ func railSteps(chunks []railChunk, live bool) []railStep {
 func (a *App) railOf(p *Pane, sf *rex.Surface, md *rex.TSPNode, live bool) *railText {
 	text, _ := md.Props["text"].(string)
 	key := fmt.Sprintf("%d/%s", sf.Image, md.ID)
-	if r := p.rails[key]; r != nil && r.text == text && r.live == live {
+	r := p.rails[key]
+	if r == nil {
+		if p.rails == nil {
+			p.rails = map[string]*railText{}
+		}
+		r = &railText{}
+		p.rails[key] = r
+	} else if r.text == text && r.live == live {
 		return r
 	}
-	if p.rails == nil {
-		p.rails = map[string]*railText{}
+	// On append only the final chunk can still change. Keep each
+	// Markdown node (including the growing one) across revisions.
+	from, keep := 0, 0
+	if r.live && len(r.chunks) != 0 && strings.HasPrefix(text, r.text) {
+		from, keep = r.tail, len(r.chunks)-1
 	}
-	r := &railText{text: text, live: live}
-	srcs := railChunks(text)
+	srcs, tail := railChunks(text[from:])
+	r.text, r.live, r.tail = text, live, from+tail
+	old := r.chunks
+	r.chunks = old[:keep]
+	stream := false
 	for i, src := range srcs {
-		line := railLineOf(src)
-		props := map[string]any{"text": railShown(src, railCut(src, line))}
-		if live && i == len(srcs)-1 {
-			props["stream"] = true
+		if live && i < len(srcs)-1 {
+			// Do not pin a whole previous version per finished chunk.
+			src = strings.Clone(src)
 		}
-		r.chunks = append(r.chunks, railChunk{src: src, line: line, node: &rex.TSPNode{ID: fmt.Sprintf("%s#%d", md.ID, i), Kind: "md", Props: props}})
+		var node *rex.TSPNode
+		if j := keep + i; j < len(old) {
+			node = old[j].node
+		} else {
+			node = &rex.TSPNode{ID: fmt.Sprintf("%s#%d", md.ID, j), Kind: "md", Props: map[string]any{}}
+		}
+		node.Rev = md.Rev
+		node.Props["text"] = src
+		stream = live && i == len(srcs)-1 && strings.Count(text[r.tail+len(src):], "\n") < 2
+		if stream {
+			node.Props["stream"] = true
+		} else {
+			delete(node.Props, "stream")
+		}
+		r.chunks = append(r.chunks, railChunk{src: src, line: railLineOf(src), node: node})
 	}
-	r.steps = railSteps(r.chunks, live)
-	p.rails[key] = r
+	if len(old) > len(r.chunks) {
+		clear(old[len(r.chunks):])
+	}
+	r.group(keep, stream)
 	return r
 }
 
@@ -339,8 +380,8 @@ func (a *App) railHold(c *ui.Context, p *Pane, key string, current, live bool) b
 }
 
 // tspRail draws md, the text of thought section sec, as its rail, in the
-// thought's look (a.tspThoughtBody). A thought of one step reads as it
-// is, but on a run's lines.
+// thought's look (a.tspThoughtBody). Keep the same rail from the first
+// word through the final inline projection, including for a single step.
 func (a *App) tspRail(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, sec, md *rex.TSPNode, seat railSeat) {
 	live := workLive(sec)
 	r := a.railOf(p, sf, md, live)
@@ -348,30 +389,22 @@ func (a *App) tspRail(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 	if look == nil {
 		look = &tspThoughtLook{color: k.textMuted, size: a.tspMsg(12)}
 	}
-	if len(r.steps) <= 1 && !seat.inline {
-		a.tspNode(c, k, t, p, sf, md)
-		return
-	}
 	key := fmt.Sprintf("%d/%s", sf.Image, md.ID)
 	style := a.tspLook()
 	expanded := !style.foldThinking
 	hold := !expanded && a.railHold(c, p, key, seat.current, live)
 	lineH := look.size * 20 / 13
-	// The dots' column: on a run's lines, under its icons.
-	gutter, mid := float32(15), float32(3.5)
-	if seat.inline {
-		gutter, mid = 22, 7
-	}
+	const gutter, mid = 22, 7
 	newest := len(r.steps) - 1
 	ui.Column(c.Key("rail-" + md.ID)).FillWidth().MinWidth(0).Children(func() {
 		for i := seat.skip; i < len(r.steps); i++ {
 			st := r.steps[i]
-			pick := fmt.Sprintf("%s/%d", key, i)
+			pick := fmt.Sprintf("%s/%d", key, st.head)
 			open, picked := p.railOpen[pick]
 			if !picked {
-				open = expanded || hold || seat.current && i == newest
+				open = expanded || hold || seat.current && i == newest || newest == 0 && !seat.inline
 			}
-			row := ui.Row(c.Key(fmt.Sprintf("step%d", i))).FillWidth().AlignItems(ui.Stretch)
+			row := ui.Row(c.Key(fmt.Sprintf("step%d", st.head))).FillWidth().AlignItems(ui.Stretch)
 			row.Children(func() {
 				ui.Column(c.Key("gutter")).Width(gutter).Shrink(0).Children(func() {
 					switch {
@@ -397,7 +430,7 @@ func (a *App) tspRail(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 							ui.Box(c.Key("md")).Grow(1).MinWidth(0).Children(func() { a.tspNode(c, k, t, p, sf, head.node) })
 						} else {
 							text, _ := head.node.Props["text"].(string)
-							ui.Text(c.Key("folded"), railPlain(text)).FontSize(look.size).LineHeight(20.0/13).TextColor(look.color).
+							ui.Text(c.Key("folded"), railPlain(text)).FontSize(look.size).LineHeight(20.0 / 13).TextColor(look.color).
 								MaxLines(style.thoughtLines).Grow(1).MinWidth(0)
 						}
 						if st.n > 1 {
@@ -435,6 +468,7 @@ func (a *App) tspRail(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface
 					}
 				})
 			})
+			a.tspHold(row)
 		}
 	})
 }

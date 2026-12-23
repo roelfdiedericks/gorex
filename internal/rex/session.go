@@ -56,6 +56,7 @@ type session struct {
 	status     statusTracker
 	paste      pasteTracker
 	tsp        tspTracker
+	answering  bool // the TSP half of this read is ahead of the terminal
 	exited     bool
 	code       int
 	cols, rows int
@@ -326,17 +327,17 @@ func (s *session) read() {
 			out := s.tsp.feed(buf[:n])
 			replies := s.tsp.replies
 			s.tsp.replies = nil
-			if s.tsp.changed {
-				// Each read's changes are an update, so that what the
-				// windows are to be sent stays small with none attached.
-				s.tsp.commit()
-				s.wake()
+			if len(replies) != 0 {
+				// Don't hold the session lock across a PTY write, or let
+				// a pending wake publish a surface without its markers.
+				s.answering = true
+				s.mu.Unlock()
+				for _, r := range replies {
+					s.p.write(r)
+				}
+				s.mu.Lock()
+				s.answering = false
 			}
-			s.mu.Unlock()
-			for _, r := range replies {
-				s.p.write(r)
-			}
-			s.mu.Lock()
 			erased := s.scrollbackAnchors(out)
 			s.vt.Feed(out)
 			s.dropAnchors(erased)
@@ -344,6 +345,10 @@ func (s *session) read() {
 				s.eraseUnder()
 			}
 			s.tspPad()
+			if s.tsp.changed {
+				// Bound the update log even with no attached windows.
+				s.tsp.commit()
+			}
 			s.status.feed(out)
 			reports := s.status.resumes
 			s.status.resumes = nil
@@ -513,6 +518,9 @@ func (s *session) serve(a *attached) {
 func (s *session) frame(a *attached, size *[9]byte) (bufs net.Buffers, due bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.answering {
+		return nil, false // read wakes all writers after feeding the terminal
+	}
 	if a.cols != s.cols || a.rows != s.rows {
 		a.cols, a.rows = s.cols, s.rows
 		size[0] = msgSize

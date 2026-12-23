@@ -98,105 +98,108 @@ func (a *App) keyDialog(c *ui.Context, k *colors) {
 		return
 	}
 	open := true
-	dialog(c, k, &open, 480, 0, func(box ui.Element) {
-		box.Padding(18, 20).Gap(12)
-		text := func(s string) {
-			ui.Text(c, s).FontSize(12.5).TextColor(k.text).LineHeight(1.45)
-		}
+	t := c.Theme()
+	head := dialogHeading{"key-round", "New key", t.Accent}
+	action := "Make Key"
+	switch f.kind {
+	case "import":
+		head.title, action = "Import key", "Import Key"
+	case "replace":
+		head = dialogHeading{"refresh-cw", "Replace the default key?", t.Danger}
+		action = "Replace Key"
+	case "rename":
+		head = dialogHeading{"pencil", "Rename " + f.name, t.Accent}
+		action = "Rename"
+	case "delete":
+		head = dialogHeading{"trash-2", "Delete " + f.name + "?", t.Danger}
+		action = "Delete Key"
+	}
+	if f.pub != "" {
+		head = dialogHeading{"check", keyLabel(f.name), t.Success}
+	}
+	formDialog(c, k, &open, 520, head, func() {
 		if f.pub != "" {
-			// A key made: the line for authorized_keys, with Copy.
-			ui.Text(c, keyLabel(f.name)).FontSize(14).FontWeight(700).TextColor(k.text)
-			text("Add it to ~/.ssh/authorized_keys on the hosts that use it, to log in without a password.")
-			ui.Text(c, f.pub).Font(termFont.Family).FontSize(11.5).TextColor(k.textMuted).Selectable()
-			dialogButtons(c, func() {
-				label := "Copy"
-				if f.copied {
-					label = "Copied"
-				}
-				if textButton(c, k, label).Clicked() {
-					a.services.WriteClipboard(f.pub)
-					f.copied = true
-				}
-				if textButton(c, k, "Done").Clicked() {
-					a.keyForm = nil
-				}
+			dialogText(c, k, "Add the public key to ~/.ssh/authorized_keys on the hosts where you want to log in without a password.")
+			formGroup(c, k, "Public key", func() {
+				ui.Text(c, f.pub).Font(termFont.Family).FontSize(12).LineHeight(1.45).TextColor(k.text).Selectable()
 			})
 			return
 		}
-		input := func(placeholder string) {
-			formRow(c, k, "Name", func() {
-				in := ui.TextInput(c, &f.input).FillWidth().FontSize(13).Placeholder(placeholder).AutoFocus()
-				if in.Changed() {
-					f.err = ""
-				}
-				if in.Submitted() {
-					a.later(c, func() { a.runKeyForm(f) })
-				}
-			})
-		}
-		var title, action string
 		switch f.kind {
-		case "new":
-			title, action = "New key", "Make Key"
-		case "import":
-			title, action = "Import key", "Import Key"
-		case "replace":
-			title, action = "Replace the default key?", "Replace Key"
-		case "rename":
-			title, action = "Rename "+f.name, "Rename"
-		case "delete":
-			title, action = "Delete "+f.name+"?", "Delete Key"
-		}
-		ui.Text(c, title).FontSize(14).FontWeight(700).TextColor(k.text)
-		if f.typ == "" {
-			f.typ = remote.DefaultKeyType
-		}
-		typeRow := func() {
-			formRow(c, k, "Type", func() {
-				ui.Select(c, &f.typ, remote.KeyTypes).Grow(1).MinWidth(0)
-			})
-			if f.typ == remote.KeyMLDSA44Ed25519 {
-				formHelp(c, k, "A post-quantum key. Only hosts with OpenSSH 10.6 or later accept it.")
+		case "new", "rename", "replace":
+			if f.kind == "replace" {
+				dialogNotice(c, k, "key-round", "Hosts that only recognise the old key will ask for a password until you add the new public key.", t.Danger)
+			} else if f.kind == "new" {
+				dialogText(c, k, "GoRex creates the key on this phone. Choose it in Host Settings to use it for a connection.")
 			}
-		}
-		switch f.kind {
-		case "new":
-			text("GoRex makes a key on this phone. Choose it for a host in Host Settings.")
-			input("such as work or router")
-			typeRow()
+			prefsCard(c, k).Padding(12, 14).Gap(10).Children(func() {
+				if f.kind != "replace" {
+					formRow(c, k, "Name", func() {
+						in := ui.TextInput(c, &f.input).Label("Name").FillWidth().FontSize(13).Placeholder("For example, laptop").AutoFocus()
+						if in.Changed() {
+							f.err = ""
+						}
+						if in.Submitted() {
+							a.later(c, func() { a.runKeyForm(f) })
+						}
+					})
+				}
+				if f.kind == "rename" {
+					return
+				}
+				if f.typ == "" {
+					f.typ = remote.DefaultKeyType
+				}
+				formRow(c, k, "Type", func() {
+					ui.Select(c, &f.typ, remote.KeyTypes).Label("Key type").Grow(1).MinWidth(0)
+				})
+				if f.typ == remote.KeyMLDSA44Ed25519 {
+					formHelp(c, k, "This post-quantum key requires OpenSSH 10.6 or later on the host.")
+				}
+			})
 		case "import":
 			a.importRows(c, k, f)
-		case "replace":
-			text("GoRex makes a new default key. Hosts that log in with it and have only the old key in ~/.ssh/authorized_keys will ask for a password until you add the new one there.")
-			typeRow()
-		case "rename":
-			input("")
 		case "delete":
-			what := "The key is deleted for good. No host can be logged in to with it again."
+			what := "This permanently deletes the key. You won't be able to use it to log in again."
 			if n := a.keyUses[f.name]; n == 1 {
-				what += " The host that uses it will log in with the default key."
+				what += " The host that uses it will switch to the default key."
 			} else if n > 1 {
-				what += " The " + strconv.Itoa(n) + " hosts that use it will log in with the default key."
+				what += " The " + strconv.Itoa(n) + " hosts that use it will switch to the default key."
 			}
-			text(what)
+			dialogNotice(c, k, "key-round", what, t.Danger)
 		}
-		if f.err != "" {
-			ui.Text(c, f.err).FontSize(12).TextColor(ui.Hex("#ef4444")).Selectable()
-		}
-		dialogButtons(c, func() {
-			if textButton(c, k, "Cancel").Clicked() {
+		formError(c, k, f.err)
+	}, func() {
+		if f.pub != "" {
+			label := "Copy"
+			if f.copied {
+				label = "Copied"
+			}
+			if ui.Button(c, label).Clicked() {
+				a.services.WriteClipboard(f.pub)
+				f.copied = true
+			}
+			if ui.PrimaryButton(c, "Done").Clicked() {
 				a.keyForm = nil
 			}
-			if f.busy {
-				action = "Making Key…"
-				if f.kind == "import" {
-					action = "Importing…"
-				}
+			return
+		}
+		if ui.Button(c, "Cancel").Clicked() {
+			a.keyForm = nil
+		}
+		if f.busy {
+			action = "Making Key…"
+			if f.kind == "import" {
+				action = "Importing…"
 			}
-			if textButton(c, k, action).Clicked() {
-				a.later(c, func() { a.runKeyForm(f) })
-			}
-		})
+		}
+		button := ui.PrimaryButton
+		if f.kind == "replace" || f.kind == "delete" {
+			button = destructiveButton
+		}
+		if button(c, action).Disabled(f.busy).Clicked() {
+			a.later(c, func() { a.runKeyForm(f) })
+		}
 	})
 	if !open {
 		// Escape, or a click beside the dialog.
@@ -263,34 +266,37 @@ func (a *App) runKeyForm(f *keyForm) {
 // pasted or read from a file, its name, and its passphrase when one
 // protects it.
 func (a *App) importRows(c *ui.Context, k *colors, f *keyForm) {
-	ui.Text(c, "Paste a private key, or choose its file. GoRex reads OpenSSH, PEM and PuTTY keys.").
-		FontSize(12.5).TextColor(k.text).LineHeight(1.45)
-	ui.Row(c).Children(func() {
-		if textButton(c, k, "Choose File…").Clicked() {
-			a.chooseKeyFile(f)
+	formGroup(c, k, "Private key", func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+			dialogText(c, k, "Choose an OpenSSH, PEM or PuTTY file or paste the key below.").Basis(180).Grow(1)
+			if ui.Button(c, "Choose File…").Clicked() {
+				a.chooseKeyFile(f)
+			}
+		})
+		if ui.TextArea(c, &f.keyText).Label("Private key").Font(termFont.Family).FontSize(12).FillWidth().Height(120).Placeholder("-----BEGIN OPENSSH PRIVATE KEY-----").Changed() {
+			f.checkImport()
+		}
+		dialogText(c, k, "Choosing a file is safer. Other apps and keyboards may read a key you copy to the clipboard.").FontSize(12)
+	})
+	formGroup(c, k, "Key details", func() {
+		formRow(c, k, "Name", func() {
+			if ui.TextInput(c, &f.input).Label("Name").FillWidth().FontSize(13).Placeholder("For example, laptop").Changed() {
+				f.err = ""
+			}
+		})
+		if !f.check.Protected {
+			return
+		}
+		formRow(c, k, "Passphrase", func() {
+			if ui.TextInput(c, &f.pass).Label("Passphrase").Password().FillWidth().FontSize(13).Changed() {
+				f.err = ""
+			}
+		})
+		ui.Checkbox(c, &f.keep, "Keep the passphrase. GoRex asks for it once each time it starts.").FontSize(13)
+		if !f.keep {
+			dialogNotice(c, k, "shield", "GoRex will store the key without its passphrase.", c.Theme().Warning)
 		}
 	})
-	if ui.TextArea(c, &f.keyText).Font(termFont.Family).FontSize(11.5).FillWidth().Height(120).Placeholder("-----BEGIN OPENSSH PRIVATE KEY-----").Changed() {
-		f.checkImport()
-	}
-	formHelp(c, k, "A pasted key passes through the clipboard, which other apps and keyboards can read. Choosing the file is safer.")
-	formRow(c, k, "Name", func() {
-		if ui.TextInput(c, &f.input).FillWidth().FontSize(13).Placeholder("such as laptop").Changed() {
-			f.err = ""
-		}
-	})
-	if !f.check.Protected {
-		return
-	}
-	formRow(c, k, "Passphrase", func() {
-		if ui.TextInput(c, &f.pass).Password().FillWidth().FontSize(13).Changed() {
-			f.err = ""
-		}
-	})
-	ui.Checkbox(c, &f.keep, "Keep the passphrase. GoRex asks for it once each time it starts.").FontSize(12.5)
-	if !f.keep {
-		formHelp(c, k, "GoRex keeps the key without its passphrase, like the keys it makes.")
-	}
 }
 
 // checkImport reads the key the Import Key dialog has, for whether a
@@ -374,33 +380,33 @@ func (a *App) moveKeyUsers(old, name string) {
 // and Delete, and making one.
 func (a *App) keysPage(c *ui.Context, k *colors) {
 	ui.Column(c).Gap(12).Children(func() {
-		ui.Text(c, "GoRex logs in to hosts with these keys. A host uses the default key unless Host Settings chooses another. Add a key's line to ~/.ssh/authorized_keys on a host to log in there without a password.").
-			FontSize(12).TextColor(k.textMuted).LineHeight(1.4)
+		dialogText(c, k, "GoRex uses the default key unless you choose another in Host Settings. Add a public key to ~/.ssh/authorized_keys on the host to log in without a password.")
 		if a.keyErr != "" {
-			ui.Text(c, "Can't read the keys: "+a.keyErr).FontSize(12).TextColor(ui.Hex("#ef4444")).Selectable()
+			formError(c, k, "Can't read the keys: "+a.keyErr)
 		}
-		ui.Column(c).Radius(10).Background(k.hover).Clip().Children(func() {
+		prefsCard(c, k).Children(func() {
 			for i, key := range a.keyList {
 				if i > 0 {
-					ui.Divider(c).Margin(0, 14)
+					prefsRule(c, k)
 				}
 				ui.Column(c.Key("key/"+key.Name)).Padding(10, 14).Gap(6).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Icon(c, icon("key-round")).Size(15, 15).TextColor(c.Theme().Accent)
 						ui.Text(c, keyLabel(key.Name)).FontSize(13).FontWeight(600).TextColor(k.text).Grow(1)
-						if textButton(c, k, "Copy").Clicked() {
+						if ui.Button(c, "Copy").Clicked() {
 							a.services.WriteClipboard(key.Public)
 							a.toast(ui.Toast{Title: "Copied " + keyLabel(key.Name), Type: "success"})
 						}
 						if key.Name == remote.DefaultKey {
-							if textButton(c, k, "Replace…").Clicked() {
+							if destructiveButton(c, "Replace…").Clicked() {
 								a.keyForm = &keyForm{kind: "replace", name: key.Name}
 							}
 							return
 						}
-						if textButton(c, k, "Rename…").Clicked() {
+						if ui.Button(c, "Rename…").Clicked() {
 							a.keyForm = &keyForm{kind: "rename", name: key.Name, input: key.Name}
 						}
-						if textButton(c, k, "Delete…").Clicked() {
+						if destructiveButton(c, "Delete…").Clicked() {
 							a.keyForm = &keyForm{kind: "delete", name: key.Name}
 						}
 					})
@@ -416,11 +422,11 @@ func (a *App) keysPage(c *ui.Context, k *colors) {
 				})
 			}
 		})
-		ui.Row(c).Gap(8).Children(func() {
-			if textButton(c, k, "New Key…").Clicked() {
+		ui.Row(c).Gap(8).Wrap().Children(func() {
+			if ui.PrimaryButton(c, "New Key…").Clicked() {
 				a.keyForm = &keyForm{kind: "new"}
 			}
-			if textButton(c, k, "Import Key…").Clicked() {
+			if ui.Button(c, "Import Key…").Clicked() {
 				a.keyForm = &keyForm{kind: "import"}
 			}
 		})

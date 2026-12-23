@@ -210,31 +210,36 @@ func (a *App) restartDialog(c *ui.Context, k *colors) {
 			}
 		}
 	}
-	sessions := fmt.Sprintf("All %d sessions", n)
+	sessions := "Any active sessions"
 	if n == 1 {
 		sessions = "The session"
+	} else if n > 1 {
+		sessions = fmt.Sprintf("All %d sessions", n)
 	}
 	// A server on Windows can't replace itself in place: a new one
 	// starts.
 	inPlace := a.hello.Host.GOOS != "" && a.hello.Host.GOOS != "windows"
-	what, action := sessions+" will end, and the programs running there will close.", "End Sessions and Restart"
+	head := dialogHeading{"refresh-cw", "Restart the session server on " + a.hostName() + "?", c.Theme().Danger}
+	button, action := destructiveButton, "End Sessions and Restart"
 	if inPlace {
-		what, action = sessions+" will keep running. The server replaces itself in place.", "Restart"
+		head.tone = c.Theme().Accent
+		button, action = ui.PrimaryButton, "Restart"
 	}
 	open := true
-	dialog(c, k, &open, 440, 0, func(box ui.Element) {
-		box.Padding(18, 20).Gap(12)
-		ui.Text(c, "Restart the session server on "+a.hostName()+"?").FontSize(14).FontWeight(700).TextColor(k.text)
-		ui.Text(c, what).FontSize(12.5).TextColor(k.text).LineHeight(1.45)
-		dialogButtons(c, func() {
-			if textButton(c, k, "Cancel").Clicked() {
-				a.restartAsk = false
-			}
-			if textButton(c, k, action).Clicked() {
-				a.restartAsk = false
-				a.later(c, a.restartServer)
-			}
-		})
+	formDialog(c, k, &open, 480, head, func() {
+		if inPlace {
+			dialogText(c, k, sessions+" will keep running while the server restarts.")
+		} else {
+			dialogNotice(c, k, "square-terminal", sessions+" will end. Running programs will close and you may lose unsaved work.", head.tone)
+		}
+	}, func() {
+		if ui.Button(c, "Cancel").Clicked() {
+			a.restartAsk = false
+		}
+		if button(c, action).Clicked() {
+			a.restartAsk = false
+			a.later(c, a.restartServer)
+		}
 	})
 	if !open {
 		// Escape, or a click beside the dialog.

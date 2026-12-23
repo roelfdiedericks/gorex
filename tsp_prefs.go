@@ -26,17 +26,14 @@ import (
 // is a page in place.
 
 const (
-	// tspPrefsSheetW and tspPrefsSheetH are a sheet's size at most, and
-	// tspPrefsFullNav the least width at which it names its pages
-	// beside their icons, rather than a rail of icons.
-	tspPrefsSheetW  = 880
-	tspPrefsSheetH  = 760
+	// Below this width the pages move to a strip above the document.
 	tspPrefsFullNav = 700
 	// The roles of a prefs node's children: the status-line preview,
 	// after the status-line section, and an editor without a native
 	// control, in a card over the page.
 	tspPrefsStatusRole = "omp.prefs.preview.status"
 	tspPrefsEditorRole = "omp.prefs.editor"
+	tspPrefsSearchRole = "omp.prefs.search"
 )
 
 // tspPrefsView is a prefs node as one frame draws it.
@@ -48,6 +45,7 @@ type tspPrefsView struct {
 	sf     *rex.Surface
 	n      *rex.TSPNode
 	sheet  bool
+	input  *rex.TSPNode // native search field, when supplied
 	pages  []map[string]any
 	page   string
 	query  string // trimmed: non-empty shows search results
@@ -91,7 +89,7 @@ func (a *App) tspPrefsQueued(sf *rex.Surface, n *rex.TSPNode) bool {
 
 // tspSheetOpen tells whether a live surface of the pane shows a sheet
 // that has the keys while it is open: a prefs sheet (tspPrefsSheet), a
-// picker (its list's keys, its Escape), or an overlay not anchored at a
+// modal picker (its list's keys, its Escape), or an overlay not anchored at a
 // field's caret, as omp's Background jobs. One at the caret, as the
 // slash commands' menu, leaves them with the field typed in. A screen
 // surface (omp's rewind page) has them too, over the session, whose
@@ -111,7 +109,7 @@ func (p *Pane) tspSheetOpen() bool {
 				continue
 			}
 			at, _ := n.Props["anchor"].(map[string]any)
-			if n.Kind == "prefs" || n.Kind == "picker" || n.Kind == "overlay" && at["caret"] == nil {
+			if n.Kind == "prefs" || n.Kind == "picker" && n.Props["modal"] != false || n.Kind == "overlay" && at["caret"] == nil {
 				return true
 			}
 		}
@@ -139,6 +137,8 @@ func (a *App) newPrefsView(k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.T
 		switch {
 		case ch.Kind == "picker":
 			v.picker = append(v.picker, ch)
+		case ch.Kind == "input" && role == tspPrefsSearchRole:
+			v.input = ch
 		case role == tspPrefsEditorRole:
 			v.editor = append(v.editor, ch)
 		case role == tspPrefsStatusRole:
@@ -196,112 +196,115 @@ func tspReveal(el ui.Element, now bool) {
 	*was = now
 }
 
-// tspPrefsSheet draws a prefs node of the layer region: a sheet in the
-// middle of the window, over its panes, as wide as tspPrefsSheetW at most,
-// with the title and a close button, the search, the pages (with their
-// names where the sheet is wide, else as a rail of icons) and the
-// document; pickers among its children draw as their sheets over it.
-// Tern docks it beside the transcript instead; a narrow pane left it no
-// room. It takes no focus: the keys stay the program's.
+// tspPrefsSheet draws a prefs node over the live panes. Its dim takes
+// clicks outside the sheet, but the program keeps the keyboard.
 func (a *App) tspPrefsSheet(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) {
 	v := a.newPrefsView(k, t, p, sf, n, true)
 	win := c.Root().Bounds()
-	w := min(tspPrefsSheetW, win.W-48)
-	h := min(tspPrefsSheetH, win.H-titleH-32)
+	w, h := prefsSize(win.W, win.H-titleH)
 	ui.Overlay(c, func() {
-		place := ui.Row(c.Key("tsp-prefs-place-"+n.ID)).Absolute().Left(0).Right(0).Top(titleH).Bottom(0).
-			Justify(ui.Center).AlignItems(ui.Center).PassThrough()
-		place.Children(func() {
-			// Drawn as Tern's sheets: the head and the search over
-			// hairlines, the pages' nav a pane of its own beside the
-			// document, each scrolling, with room around them.
-			sheet := ui.Column(c.Key("tsp-prefs-"+n.ID)).Width(w).Height(h).
-				Radius(cardR).Background(k.panel).Border(1, k.panelBorder).Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).
-				Font(a.tspLook().font).Clip()
+		back := ui.Row(c.Key("tsp-prefs-place-"+n.ID)).Absolute().Left(0).Right(0).Top(titleH).Bottom(0).
+			Justify(ui.Center).AlignItems(ui.Center).Background(k.backdrop)
+		if back.Clicked() {
+			v.act("close", "")
+		}
+		back.Children(func() {
+			sheet := floatingPanel(c, k, ui.Column(c.Key("tsp-prefs-"+n.ID)), false).
+				Width(w).Height(h).Font(a.tspLook().font).Clip().Role(ui.RoleDialog)
 			var search ui.Element
 			sheet.Children(func() {
-				head := ui.Row(c.Key("brand")).Gap(10).AlignItems(ui.Center).FillWidth().Shrink(0).Padding(14, 18).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder)
-				head.Children(func() {
-					ui.Icon(c, icon("settings-2")).Size(15, 15).TextColor(k.text)
-					v.title(c).Grow(1)
-					if iconButton(c, k, "x", "Close", 22, 13).Clicked() {
-						v.act("close", "")
-					}
-				})
-				ui.Row(c.Key("find")).FillWidth().Shrink(0).Padding(10, 18).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder).Children(func() {
-					search = v.search(c).FillWidth()
-				})
-				body := ui.Row(c.Key("body")).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch)
-				body.Children(func() {
-					v.rail(c, w < tspPrefsFullNav)
-					doc := ui.Scroll(c.Key("doc-" + v.page + "|" + v.query)).Grow(1).MinWidth(0)
-					doc.Children(func() {
-						ui.Column(c).FillWidth().Padding(18, 24, 18, 22).Children(func() { v.doc(c) })
-					})
-				})
+				search = v.layout(c, w)
 				v.editorCard(c)
 			})
-			// A press elsewhere in the sheet takes the caret from the
-			// clicked search field (search).
 			if sheet.Pressed() {
 				a.surfacePressed(t, p)
-				if !search.Pressed() && a.tspSearchArmed == v.searchKey() {
-					a.tspSearchArmed = ""
-				}
+			}
+			if sheet.PressedInside() && !search.PressedInside() && a.tspSearchArmed == v.searchKey() {
+				a.tspSearchArmed = ""
 			}
 		})
 		for _, pk := range v.picker {
-			a.tspPicker(c, k, t, p, sf, pk)
+			a.tspPicker(c, k, t, p, sf, pk, c.Root().Bounds())
 		}
 	})
 }
 
-// tspPrefs draws a prefs node anywhere but the layer region: a page in
-// place, the title, search and Close over the pages' nav and the
-// document; the nav is a rail of icons where the page is narrow.
+// tspPrefs draws a prefs node anywhere but the layer region: a page
+// in place, scrolling with its surface.
 func (a *App) tspPrefs(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) ui.Element {
 	v := a.newPrefsView(k, t, p, sf, n, false)
-	page := ui.Column(key).Gap(10).FillWidth()
-	w := page.Bounds().W
+	page := ui.Column(key).FillWidth().Font(a.tspLook().font)
 	page.Children(func() {
-		head := ui.Row(c.Key("top")).Gap(10).AlignItems(ui.Center).FillWidth()
-		head.Children(func() {
-			ui.Icon(c, icon("settings-2")).Size(15, 15).TextColor(k.textMuted)
-			v.title(c)
-			v.search(c).Grow(1).MaxWidth(360)
-			ui.Box(c).Grow(1)
-			if !sf.Closed {
-				if textButton(c.Key("close"), k, "Close").Clicked() {
-					v.act("close", "")
-				}
-			}
-		})
-		body := ui.Row(c.Key("body")).Gap(14).FillWidth().AlignItems(ui.Start)
-		body.Children(func() {
-			v.rail(c, w > 0 && w < 760)
-			doc := ui.Column(c.Key("doc")).Grow(1).MinWidth(0)
-			doc.Children(func() { v.doc(c) })
-		})
+		v.layout(c, page.Bounds().W)
 		v.editorCard(c)
 	})
-	// A picker over the page is a sheet of the surface's, drawn after it.
 	for _, pk := range v.picker {
 		a.tspNode(c, k, t, p, sf, pk)
 	}
 	return page
 }
 
-// title draws the settings' title.
-func (v *tspPrefsView) title(c *ui.Context) ui.Element {
+// layout draws the common nav and document. A window has two independent
+// scrolls; the header stays in view as the document moves under it.
+func (v *tspPrefsView) layout(c *ui.Context, w float32) ui.Element {
+	k := v.k
+	compact := w > 0 && w < tspPrefsFullNav
 	title, _ := v.n.Props["title"].(string)
 	if title == "" {
 		title = "Settings"
 	}
-	return ui.Text(c, title).FontSize(v.a.tspText(14)).Bold().TextColor(v.k.text).SingleLine()
+	var closeNav, closeDoc func()
+	if !v.sf.Closed {
+		close := func() { v.act("close", "") }
+		if compact {
+			closeNav = close
+		} else {
+			closeDoc = close
+		}
+	}
+	var body, search ui.Element
+	if compact {
+		body = ui.Column(c.Key("compact"))
+	} else {
+		body = ui.Row(c.Key("wide")).AlignItems(ui.Stretch)
+	}
+	if v.sheet {
+		body.Grow(1).MinHeight(0)
+	}
+	body.FillWidth().Children(func() {
+		prefsSidebar(c, k, compact).Shrink(0).Children(func() {
+			prefsBrand(c, k, title, v.a.tspText(14), closeNav)
+			search = v.search(c).FillWidth().Shrink(0)
+			v.rail(c, compact)
+		})
+		doc := ui.Column(c.Key("page-" + v.page)).MinWidth(0).MinHeight(0)
+		if !compact || v.sheet {
+			doc.Grow(1)
+		}
+		if v.a.tspMotion() && v.query == "" {
+			v.a.prefsArrival(doc)
+		}
+		doc.Children(func() {
+			label, _ := v.pageOf(v.page)["label"].(string)
+			if label == "" {
+				label = v.page
+			}
+			if v.query != "" {
+				label = "Results for “" + v.query + "”"
+			}
+			prefsHeading(c, k, label, v.a.tspText(21), nil, closeDoc)
+			if v.sheet {
+				ui.Scroll(c.Key("doc-" + v.query)).Grow(1).MinHeight(0).Children(func() { v.doc(c) })
+			} else {
+				v.doc(c)
+			}
+		})
+	})
+	return search
 }
 
-// search draws the program's search field: its text, with the caret
-// where the program has it while its field has the keys. The keys are
+// Use the supplied input for native selection and editing. On surfaces
+// with only a query prop, the program owns the caret. The keys are
 // the program's: they reach it through the terminal, which a click on
 // the field gives them to. The program starts its search at the first
 // key typed, so until then a clicked field (tspSearchArmed) draws a
@@ -310,6 +313,24 @@ func (v *tspPrefsView) title(c *ui.Context) ui.Element {
 // changes the program's page or focus.
 func (v *tspPrefsView) search(c *ui.Context) ui.Element {
 	k := v.k
+	if v.input != nil {
+		box := ui.Row(c.Key("search")).Gap(8).MinHeight(30).AlignItems(ui.Center).Padding(0, 9).Radius(7).
+			Background(k.card).Border(1, k.panelBorder).Clip()
+		box.Children(func() {
+			ui.Icon(c, icon("search")).Size(14, 14).TextColor(k.textMuted).Shrink(0)
+			ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+				field := v.a.tspField(c, c.Key(v.input.ID), k, v.t, v.p, v.sf, v.input, false).
+					Border(0, ui.Transparent).Background(ui.Transparent).FocusRing(false).Padding(0)
+				if v.sheet && len(v.picker) == 0 && v.edit == nil {
+					field.AutoFocus()
+				}
+				if field.Focused() {
+					box.BorderColor(c.Theme().Accent)
+				}
+			})
+		})
+		return box
+	}
 	q, _ := v.n.Props["query"].(string)
 	at, caret := v.n.Props["cursor"].(float64)
 	key := v.searchKey()
@@ -318,23 +339,25 @@ func (v *tspPrefsView) search(c *ui.Context) ui.Element {
 	if stale || armed && (caret || q != "" || v.t.Focus != v.p || v.p.termHeld) {
 		v.a.tspSearchArmed, armed = "", false
 	}
-	box := ui.Row(c.Key("search")).Gap(6).AlignItems(ui.Center).Padding(4, 8).Radius(6).Background(k.bgLow).Border(1, k.cardBorder).
-		Unselectable().Cursor(ui.CursorText)
+	box := ui.Row(c.Key("search")).Gap(8).MinHeight(30).AlignItems(ui.Center).Padding(5, 9).Radius(7).
+		Background(k.card).Border(1, k.panelBorder).Unselectable().Cursor(ui.CursorText).Clip().Label("Search settings")
 	if caret || armed {
-		box.Border(1, k.busy)
+		box.BorderColor(c.Theme().Accent)
+	} else if box.Hovered() {
+		box.BorderColor(k.textFaint)
 	}
 	box.Children(func() {
-		ui.Icon(c, icon("search")).Size(12, 12).TextColor(k.textMuted)
+		ui.Icon(c, icon("search")).Size(14, 14).TextColor(k.textMuted).Shrink(0)
 		switch {
 		case caret:
 			pre, post := tspSplitAt(q, int(at))
-			v.caretText(c, pre, post, "Type to search", "")
+			v.caretText(c, pre, post, "Search settings", "")
 		case armed:
-			v.caretText(c, "", "", "Type to search", "")
+			v.caretText(c, "", "", "Search settings", "")
 		case v.query != "":
-			ui.Text(c, v.query).FontSize(v.a.tspText(12)).TextColor(k.text).SingleLine()
+			ui.Text(c, v.query).FontSize(v.a.tspText(13)).TextColor(k.text).MinWidth(0).SingleLine().Ellipsis("…")
 		default:
-			ui.Text(c, "Type to search").FontSize(v.a.tspText(12)).TextColor(k.textMuted).SingleLine()
+			ui.Text(c, "Search settings").FontSize(v.a.tspText(13)).TextColor(k.textMuted).MinWidth(0).SingleLine().Ellipsis("…")
 		}
 	})
 	if box.Clicked() {
@@ -359,18 +382,19 @@ func (v *tspPrefsView) searchKey() string {
 // "").
 func (v *tspPrefsView) caretText(c *ui.Context, pre, post, placeholder, font string) {
 	k := v.k
-	row := ui.Row(c.Key("caret")).AlignItems(ui.Center).MinWidth(0)
+	row := ui.Row(c.Key("caret")).AlignItems(ui.Center).MinWidth(0).Clip()
 	row.Children(func() {
-		text := func(s string, color ui.Color) {
-			t := ui.Text(c, s).FontSize(v.a.tspText(12)).TextColor(color).NoWrap()
+		text := func(s string, color ui.Color) ui.Element {
+			t := ui.Text(c, s).FontSize(v.a.tspText(13)).TextColor(color).SingleLine().MinWidth(0).Ellipsis("")
 			if font != "" {
 				t.Font(font)
 			}
+			return t
 		}
 		if pre != "" {
-			text(pre, k.text)
+			text(pre, k.text).TruncateStart()
 		}
-		ui.Box(c).Width(1.5).Height(14).Background(k.busy).Shrink(0)
+		ui.Box(c).Width(1.5).Height(v.a.tspText(16)).Background(c.Theme().Accent).Shrink(0)
 		if post != "" {
 			text(post, k.text)
 		} else if pre == "" && placeholder != "" {
@@ -382,24 +406,24 @@ func (v *tspPrefsView) caretText(c *ui.Context, pre, post, placeholder, font str
 // rail draws the pages' nav: a row for each page under its group's head,
 // the current one highlighted, its count of settings changed from their
 // defaults; a disabled one dimmed, its reason its tooltip, taking no
-// clicks. A compact rail shows each page's icon over its short label.
+// clicks. On a narrow window use a scrolling strip of page icons.
 func (v *tspPrefsView) rail(c *ui.Context, compact bool) {
 	k := v.k
-	width := float32(210)
-	if compact {
-		width = 68
-	}
 	var nav ui.Element
-	if v.sheet {
-		// A pane of its own, apart from the document by a hairline.
-		nav = ui.Scroll(c.Key("nav")).Width(width).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(k.panelBorder)
-	} else {
-		nav = ui.Column(c.Key("nav")).Width(width).Shrink(0)
+	switch {
+	case compact:
+		nav = ui.ScrollHorizontal(c.Key("nav")).FillWidth().Height(38).Shrink(0).Scrollbars(false)
+	case v.sheet:
+		nav = ui.Scroll(c.Key("nav")).Grow(1).MinHeight(0)
+	default:
+		nav = ui.Column(c.Key("nav"))
 	}
 	nav.Children(func() {
-		inner := ui.Column(c).Gap(2).FillWidth()
-		if v.sheet {
-			inner.Padding(12, 10)
+		var inner ui.Element
+		if compact {
+			inner = ui.Row(c).Gap(3).AlignItems(ui.Center).AlignSelf(ui.Start).Shrink(0)
+		} else {
+			inner = ui.Column(c).Gap(1).FillWidth()
 		}
 		inner.Children(func() {
 			group := ""
@@ -412,9 +436,11 @@ func (v *tspPrefsView) rail(c *ui.Context, compact bool) {
 				if g, _ := pg["group"].(string); g != group {
 					group = g
 					if compact {
-						ui.Box(c.Key(fmt.Sprintf("gs%d", i))).Height(1).FillWidth().Background(k.panelBorder).Margin(4, 6)
+						if i > 0 {
+							ui.Box(c).Size(1, 16).Background(k.panelBorder).Margin(0, 5)
+						}
 					} else if g != "" {
-						ui.Text(c.Key(fmt.Sprintf("g%d", i)), g).FontSize(v.a.tspText(11)).Bold().TextColor(k.textMuted).Padding(12, 10, 4, 10)
+						ui.Text(c, g).FontSize(v.a.tspText(12)).FontWeight(600).TextColor(k.textMuted).Padding(12, 8, 5)
 					}
 				}
 				changed, _ := pg["changed"].(float64)
@@ -423,42 +449,41 @@ func (v *tspPrefsView) rail(c *ui.Context, compact bool) {
 				if name == "" {
 					name = "settings"
 				}
-				var row ui.Element
+				row := ui.Row(c.Key("p-"+id)).Gap(9).AlignItems(ui.Center).Radius(8).Unselectable().Role(ui.RoleButton).Label(label)
 				if compact {
-					row = ui.Column(c.Key("p-"+id)).Gap(2).AlignItems(ui.Center).Padding(5, 2).Radius(6).Unselectable()
+					row.Size(36, 36).Justify(ui.Center).Shrink(0)
 				} else {
-					row = ui.Row(c.Key("p-"+id)).Gap(8).AlignItems(ui.Center).Padding(6, 10).Radius(6).Unselectable()
-				}
-				if id == v.page {
-					row.Background(k.hover)
-				}
-				if !v.sheet {
-					tspReveal(row, id == v.page)
+					row.MinHeight(30).Padding(5, 8)
 				}
 				tip := label
 				if changed > 0 {
 					tip += fmt.Sprintf(" · %d changed from default", int(changed))
 				}
+				selected := id == v.page && v.query == ""
 				if why != "" {
 					row.Opacity(0.45)
 					tip = why
+				} else {
+					choiceHighlight(c, k, row, selected)
+					row.Cursor(ui.CursorPointer)
 				}
 				row.Tooltip(tip)
+				tspReveal(row, selected)
 				row.Children(func() {
+					ink := k.textMuted
+					if selected {
+						ink = k.text
+					}
+					v.a.tspIcon(c, k, name).TextColor(ink).Shrink(0)
 					if compact {
-						ui.Box(c).Children(func() {
-							v.a.tspIcon(c, k, name)
-							if changed > 0 {
-								ui.Box(c).Absolute().Top(-2).Right(-5).Size(6, 6).Radius(3).Background(k.busy)
-							}
-						})
-						ui.Text(c, label).FontSize(v.a.tspText(10)).TextColor(k.textMuted).SingleLine().MaxWidth(width - 6)
+						if changed > 0 {
+							ui.Box(c).Absolute().Top(4).Right(4).Size(5, 5).Radius(3).Background(k.textFaint)
+						}
 						return
 					}
-					v.a.tspIcon(c, k, name)
-					ui.Text(c, label).FontSize(v.a.tspText(12.5)).TextColor(k.text).SingleLine().Grow(1).MinWidth(0)
+					ui.Text(c, label).FontSize(v.a.tspText(13)).TextColor(ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					if changed > 0 {
-						ui.Text(c, strconv.Itoa(int(changed))).FontSize(v.a.tspText(11)).TextColor(k.busy)
+						ui.Text(c, strconv.Itoa(int(changed))).FontSize(v.a.tspText(12)).TextColor(k.textFaint).Shrink(0)
 					}
 				})
 				if row.Clicked() && why == "" {
@@ -479,38 +504,17 @@ func (v *tspPrefsView) pageOf(id string) map[string]any {
 	return nil
 }
 
-// doc draws the document: the page's head (its number and label, its
-// lead) and its sections, or with a search the results, grouped under
+// doc draws the page's lead and sections, or the search results under
 // the heads of their pages; then the children after the sections.
 func (v *tspPrefsView) doc(c *ui.Context) {
 	k := v.k
 	sections, _ := v.n.Props["sections"].([]any)
-	col := ui.Column(c.Key("sections")).Gap(24).FillWidth().Padding(2, 4, 8, 2)
-	col.Children(func() {
-		head := ui.Column(c.Key("head")).Gap(5).FillWidth()
-		head.Children(func() {
-			if v.query != "" {
-				ui.Text(c, "Search").FontSize(v.a.tspText(11)).TextColor(k.textMuted)
-				ui.Text(c, "Results for “"+v.query+"”").FontSize(v.a.tspText(17)).Bold().TextColor(k.text)
-				return
-			}
-			label, num := v.page, 0
-			for i, pg := range v.pages {
-				if id, _ := pg["id"].(string); id == v.page {
-					num = i + 1
-					if l, _ := pg["label"].(string); l != "" {
-						label = l
-					}
-				}
-			}
-			if num > 0 {
-				ui.Text(c, fmt.Sprintf("%02d · %s", num, label)).FontSize(v.a.tspText(11)).TextColor(k.textMuted).Font(v.a.tspLook().mono)
-			}
-			ui.Text(c, label).FontSize(v.a.tspText(17)).Bold().TextColor(k.text)
-			if lead, _ := v.n.Props["lead"].(string); lead != "" {
-				ui.Text(c, lead).FontSize(v.a.tspText(12.5)).TextColor(k.textMuted)
-			}
-		})
+	doc := prefsDoc(c.Key("sections"))
+	atTop := false
+	doc.Children(func() {
+		if lead, _ := v.n.Props["lead"].(string); lead != "" && v.query == "" {
+			ui.Text(c, lead).FontSize(v.a.tspText(14)).LineHeight(1.45).TextColor(k.textMuted)
+		}
 		shown, page := 0, ""
 		for i, sec := range sections {
 			sec, _ := sec.(map[string]any)
@@ -523,6 +527,12 @@ func (v *tspPrefsView) doc(c *ui.Context) {
 				page = pid
 				v.pageHead(c.Key(fmt.Sprintf("ph%d", i)), pid)
 			}
+			// The first setting starts out selected. Reveal the page
+			// from its lead, not from below the first section heading.
+			if shown == 0 && len(rows) != 0 && v.sheet {
+				first, _ := rows[0].(map[string]any)
+				atTop = v.focus != "" && v.focus == first["id"]
+			}
 			v.section(c.Key(fmt.Sprintf("s%d-%s", i, id)), sec, rows)
 			shown += len(rows)
 			if id == "status-line" && len(v.status) > 0 {
@@ -531,8 +541,8 @@ func (v *tspPrefsView) doc(c *ui.Context) {
 				// reads as an example and not as a row.
 				prev := ui.Column(c.Key("status-preview")).Gap(8).FillWidth()
 				prev.Children(func() {
-					ui.Text(c, "Preview").FontSize(v.a.tspText(11.5)).Bold().TextColor(k.textMuted).Padding(0, 4)
-					box := ui.Column(c.Key("box")).FillWidth().Padding(16, 18).Radius(10).Background(k.text.Alpha(0.03)).Border(1, k.panelBorder).Clip()
+					prefsSectionTitle(c, k, "Preview", v.a.tspText(13))
+					box := ui.Column(c.Key("box")).FillWidth().Padding(10, 14).Radius(10).Background(k.text.Alpha(0.035)).Border(1, k.panelBorder).Clip()
 					box.Children(func() {
 						for _, ch := range v.status {
 							v.a.tspNode(c, k, v.t, v.p, v.sf, ch)
@@ -552,6 +562,7 @@ func (v *tspPrefsView) doc(c *ui.Context) {
 			v.a.tspNode(c, k, v.t, v.p, v.sf, ch)
 		}
 	})
+	tspReveal(doc, atTop)
 }
 
 // pageHead draws the head of a page's search results: a click opens the
@@ -564,11 +575,14 @@ func (v *tspPrefsView) pageHead(c *ui.Context, id string) {
 		label = id
 	}
 	why, _ := pg["disabled"].(string)
-	h := ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(2, 2).Unselectable()
+	h := ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(5, 8).Radius(7).Unselectable()
 	if why != "" {
 		h.Opacity(0.45).Tooltip(why)
 	} else {
 		h.Cursor(ui.CursorPointer)
+		if h.Hovered() {
+			h.Background(k.hover)
+		}
 	}
 	h.Children(func() {
 		name, _ := pg["icon"].(string)
@@ -576,8 +590,8 @@ func (v *tspPrefsView) pageHead(c *ui.Context, id string) {
 			name = "settings"
 		}
 		v.a.tspIcon(c, k, name)
-		ui.Text(c, label).FontSize(v.a.tspText(13)).Bold().TextColor(k.text)
-		ui.Text(c, "›").FontSize(v.a.tspText(13)).TextColor(k.textMuted)
+		ui.Text(c, label).FontSize(v.a.tspText(16)).FontWeight(600).TextColor(k.text).MinWidth(0)
+		ui.Text(c, "›").FontSize(v.a.tspText(16)).TextColor(k.textMuted)
 	})
 	if h.Clicked() && why == "" {
 		v.act("page", id)
@@ -589,24 +603,31 @@ func (v *tspPrefsView) pageHead(c *ui.Context, id string) {
 func (v *tspPrefsView) section(c *ui.Context, sec map[string]any, rows []any) {
 	k := v.k
 	id, _ := sec["id"].(string)
-	col := ui.Column(c).Gap(8).FillWidth()
+	focused := id != "" && id == v.focus
+	col := ui.Column(c).Gap(9).FillWidth()
+	tspReveal(col, focused)
 	col.Children(func() {
 		if title, _ := sec["title"].(string); title != "" {
-			ui.Text(c, title).FontSize(v.a.tspText(11.5)).Bold().TextColor(k.textMuted).Padding(0, 4)
+			head := prefsSectionTitle(c, k, title, v.a.tspText(13))
+			if focused {
+				head.TextColor(c.Theme().Accent)
+			}
 		}
 		if len(rows) == 0 {
 			return
 		}
-		card := ui.Column(c.Key("rows")).FillWidth().Radius(10).Background(k.card).Border(1, k.panelBorder)
-		if id != "" && id == v.focus {
-			card.Border(1, k.busy)
+		card := prefsCard(c.Key("rows"), k)
+		if focused {
+			card.BorderColor(c.Theme().Accent)
 		}
-		tspReveal(col, id != "" && id == v.focus)
 		card.Children(func() {
 			for i, r := range rows {
+				if i > 0 {
+					prefsRule(c, k)
+				}
 				r, _ := r.(map[string]any)
 				rid, _ := r["id"].(string)
-				v.row(c.Key(fmt.Sprintf("r%d-%s", i, rid)), r, i > 0)
+				v.row(c.Key(rid), r)
 			}
 		})
 	})
@@ -617,7 +638,7 @@ func (v *tspPrefsView) section(c *ui.Context, sec map[string]any, rows []any) {
 // row's reason under it, and the control, with a Reset before it while
 // changed; a multi row has its control under the label. A click off
 // the control selects the row.
-func (v *tspPrefsView) row(c *ui.Context, r map[string]any, rule bool) {
+func (v *tspPrefsView) row(c *ui.Context, r map[string]any) {
 	k := v.k
 	id, _ := r["id"].(string)
 	label, _ := r["label"].(string)
@@ -630,63 +651,50 @@ func (v *tspPrefsView) row(c *ui.Context, r map[string]any, rule bool) {
 	changed, _ := r["changed"].(bool)
 	ctl, _ := r["control"].(map[string]any)
 	kind, _ := ctl["k"].(string)
-	stack := kind == "multi"
 	off := why != ""
-	row := ui.Column(c).Gap(6).FillWidth().Padding(12, 16).Unselectable()
-	if rule {
-		row.BorderWidth(1, 0, 0, 0).BorderColor(k.panelBorder)
-	}
-	if id == v.focus || v.editing(id) {
-		row.Background(k.hover)
-	}
-	tspReveal(row, id == v.focus)
+	focused := id == v.focus || v.editing(id)
+	row := prefsRow(c, k, focused, off).Unselectable()
+	tspReveal(row, focused)
 	if off {
-		row.Opacity(0.5).Tooltip(why)
+		row.Tooltip(why)
 	}
 	v.handled = false
 	row.Children(func() {
-		line := ui.Row(c.Key("line")).Gap(12).AlignItems(ui.Center).FillWidth()
-		line.Children(func() {
-			dot := ui.Box(c.Key("dot")).Size(6, 6).Radius(3).Shrink(0)
-			if changed {
-				dot.Background(k.busy)
-				tip := "Changed from default"
-				if d, _ := r["defaultLabel"].(string); d != "" {
-					tip += ": " + d
-				}
-				dot.Tooltip(tip)
+		if changed {
+			tip := "Changed from default"
+			if d, _ := r["defaultLabel"].(string); d != "" {
+				tip += ": " + d
 			}
-			text := ui.Column(c.Key("label")).Gap(3).Grow(1).MinWidth(0)
-			text.Children(func() {
-				ui.Row(c).Gap(5).AlignItems(ui.Baseline).Children(func() {
-					if warning != "" {
-						ui.Text(c, "⚠").FontSize(v.a.tspText(12)).TextColor(k.attention)
-					}
-					v.marked(c, label, 13, k.text)
-				})
-				if hint != "" {
-					v.marked(c, hint, 11.5, k.textMuted)
-				}
+			prefsDot(c, k, tip)
+		}
+		ui.Column(c.Key("label")).Gap(2).Basis(v.a.tspText(180)).Grow(1).MinWidth(0).Children(func() {
+			ui.Row(c).Gap(5).AlignItems(ui.Baseline).Children(func() {
 				if warning != "" {
-					ui.Text(c, warning).FontSize(v.a.tspText(11.5)).TextColor(k.attention)
+					ui.Text(c, "⚠").FontSize(v.a.tspText(12)).TextColor(k.attention)
 				}
-				if off {
-					ui.Text(c, why).FontSize(v.a.tspText(11.5)).Italic().TextColor(k.textMuted)
+				v.marked(c, label, 14, k.text).MinWidth(0).Grow(1)
+				if kind == "multi" {
+					v.reset(c, id, kind, changed, off)
 				}
 			})
-			if !stack {
-				ui.Row(c.Key("ctl")).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-					v.reset(c, id, kind, changed, off)
-					v.control(c, id, label, ctl, off)
-				})
+			if hint != "" {
+				v.marked(c, hint, 13, k.textMuted).LineHeight(1.4)
+			}
+			if warning != "" {
+				ui.Text(c, warning).FontSize(v.a.tspText(12)).TextColor(k.attention)
+			}
+			if off {
+				ui.Text(c, why).FontSize(v.a.tspText(12)).Italic().TextColor(k.textMuted)
 			}
 		})
-		if stack {
-			ui.Row(c.Key("ctl")).Gap(6).AlignItems(ui.Start).FillWidth().Padding(0, 0, 0, 14).Children(func() {
-				ui.Box(c).Grow(1).MinWidth(0).Children(func() { v.control(c, id, label, ctl, off) })
-				v.reset(c, id, kind, changed, off)
-			})
+		if kind == "multi" {
+			v.control(c, id, label, ctl, off)
+			return
 		}
+		prefsControls(c).Children(func() {
+			v.reset(c, id, kind, changed, off)
+			v.control(c, id, label, ctl, off)
+		})
 	})
 	if row.Clicked() && !v.handled && !off {
 		v.send(map[string]any{"ev": "select", "item": id})
@@ -699,7 +707,8 @@ func (v *tspPrefsView) reset(c *ui.Context, id, kind string, changed, off bool) 
 	if !changed || off || kind == "action" || kind == "keys" {
 		return
 	}
-	b := ui.Text(c.Key("reset"), "Reset").FontSize(v.a.tspText(11)).TextColor(v.k.textMuted).Padding(2, 6).Radius(5).Cursor(ui.CursorPointer)
+	b := ui.Text(c.Key("reset"), "Reset").FontSize(v.a.tspText(12)).TextColor(v.k.textMuted).Padding(4, 6).
+		Radius(6).Shrink(0).Cursor(ui.CursorPointer).Role(ui.RoleButton).Label("Reset")
 	if b.Hovered() {
 		b.Background(v.k.hover)
 	}
@@ -720,7 +729,9 @@ func (v *tspPrefsView) control(c *ui.Context, id, label string, ctl map[string]a
 			v.change(id, on)
 		}
 	case "choice":
-		if tspPrefsSegmented(ctl) {
+		// A menu filtered by the program may now have few enough
+		// options to look segmented. Keep its editor open.
+		if ctl["style"] == "segmented" || !v.editing(id) && tspPrefsSegmented(ctl) {
 			v.segments(c, id, ctl, off)
 		} else {
 			v.menu(c, id, ctl, off)
@@ -731,7 +742,7 @@ func (v *tspPrefsView) control(c *ui.Context, id, label string, ctl map[string]a
 		v.textField(c, id, ctl, off)
 	case "keys":
 		chords, _ := ctl["keys"].([]any)
-		ui.Row(c.Key("keys")).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("keys")).Gap(6).Wrap().MaxWidthPercent(100).AlignItems(ui.Center).Children(func() {
 			for i, ch := range chords {
 				keys, _ := ch.([]any)
 				if i > 0 {
@@ -751,9 +762,13 @@ func (v *tspPrefsView) control(c *ui.Context, id, label string, ctl map[string]a
 		if text == "" {
 			text = "Edit…"
 		}
-		b := textButton(c.Key("action"), k, text).Border(1, k.cardBorder)
-		if off {
-			b.Opacity(0.6)
+		b := ui.Text(c.Key("action"), text).FontSize(v.a.tspText(13)).TextColor(k.text).Padding(5, 10).Radius(7).
+			MinHeight(28).MaxWidthPercent(100).Border(1, k.panelBorder).Role(ui.RoleButton).Label(text)
+		if !off {
+			b.Cursor(ui.CursorPointer)
+			if b.Hovered() {
+				b.Background(k.hover)
+			}
 		}
 		if b.Clicked() && !off {
 			act, _ := ctl["act"].(string)
@@ -765,20 +780,24 @@ func (v *tspPrefsView) control(c *ui.Context, id, label string, ctl map[string]a
 	}
 }
 
-// tspPrefsOptions are a choice's or multi's options: value, label (the
-// value when none) and detail.
+// A choice's or multi's option: value, label (the value when none)
+// and detail.
+func tspPrefsOption(o any) [3]string {
+	m, _ := o.(map[string]any)
+	value, _ := m["value"].(string)
+	label, _ := m["label"].(string)
+	detail, _ := m["detail"].(string)
+	if label == "" {
+		label = value
+	}
+	return [3]string{value, label, detail}
+}
+
 func tspPrefsOptions(ctl map[string]any) [][3]string {
 	opts, _ := ctl["options"].([]any)
-	out := make([][3]string, 0, len(opts))
-	for _, o := range opts {
-		m, _ := o.(map[string]any)
-		value, _ := m["value"].(string)
-		label, _ := m["label"].(string)
-		detail, _ := m["detail"].(string)
-		if label == "" {
-			label = value
-		}
-		out = append(out, [3]string{value, label, detail})
+	out := make([][3]string, len(opts))
+	for i, o := range opts {
+		out[i] = tspPrefsOption(o)
 	}
 	return out
 }
@@ -793,13 +812,13 @@ func tspPrefsSegmented(ctl map[string]any) bool {
 	case "menu":
 		return false
 	}
-	opts := tspPrefsOptions(ctl)
+	opts, _ := ctl["options"].([]any)
 	if len(opts) < 2 || len(opts) > 4 {
 		return false
 	}
 	total := 0
 	for _, o := range opts {
-		total += len([]rune(o[1]))
+		total += len([]rune(tspPrefsOption(o)[1]))
 	}
 	return total <= 28
 }
@@ -810,12 +829,15 @@ func (v *tspPrefsView) segments(c *ui.Context, id string, ctl map[string]any, of
 	k := v.k
 	value, _ := ctl["value"].(string)
 	mono, _ := ctl["mono"].(bool)
-	track := ui.Row(c.Key("seg")).Gap(2).Padding(2).Radius(7).Background(k.track).AlignItems(ui.Center)
+	track := ui.Row(c.Key("seg")).Wrap().MaxWidthPercent(100).Gap(2).Padding(2).Radius(8).Background(k.hover).AlignItems(ui.Center)
 	track.Children(func() {
 		for i, o := range tspPrefsOptions(ctl) {
-			seg := ui.Box(c.Key(i)).Padding(2, 9).Radius(5).Cursor(ui.CursorPointer)
+			seg := ui.Box(c.Key(i)).MinHeight(24).MaxWidthPercent(100).Padding(3, 9).Center().Radius(6).Role(ui.RoleButton).Label(o[1])
+			if !off {
+				seg.Cursor(ui.CursorPointer)
+			}
 			if o[0] == value {
-				seg.Background(k.card).Border(1, k.cardBorder)
+				seg.Background(k.tabActive).Shadow(0, 1, 2, 0, k.shadow)
 			} else if seg.Hovered() && !off {
 				seg.Background(k.hover)
 			}
@@ -823,7 +845,7 @@ func (v *tspPrefsView) segments(c *ui.Context, id string, ctl map[string]any, of
 				seg.Tooltip(o[2])
 			}
 			seg.Children(func() {
-				t := ui.Text(c, o[1]).FontSize(v.a.tspText(12)).TextColor(k.text).SingleLine()
+				t := ui.Text(c, o[1]).FontSize(v.a.tspText(13)).TextColor(k.text).SingleLine().Ellipsis("…")
 				if mono {
 					t.Font(v.a.tspLook().mono)
 				}
@@ -857,17 +879,22 @@ func (v *tspPrefsView) menu(c *ui.Context, id string, ctl map[string]any, off bo
 		font = v.a.tspLook().mono
 	}
 	open := v.editing(id)
-	btn := ui.Row(c.Key("pick")).Gap(6).AlignItems(ui.Center).Padding(3, 6, 3, 9).Radius(6).Background(k.bgLow).Border(1, k.cardBorder).
-		Cursor(ui.CursorPointer).MaxWidth(220)
+	btn := ui.Row(c.Key("pick")).Gap(8).AlignItems(ui.Center).MinHeight(28).Padding(4, 8, 4, 10).Radius(7).
+		Background(k.card).Border(1, k.panelBorder).MaxWidth(240).MinWidth(0).Role(ui.RoleButton).Label(current)
+	if !off {
+		btn.Cursor(ui.CursorPointer)
+	}
 	if open {
-		btn.Border(1, k.busy)
+		btn.BorderColor(c.Theme().Accent)
+	} else if btn.Hovered() && !off {
+		btn.Background(k.hover)
 	}
 	btn.Children(func() {
-		t := ui.Text(c, current).FontSize(v.a.tspText(12)).TextColor(k.text).SingleLine().Shrink(1)
+		t := ui.Text(c, current).FontSize(v.a.tspText(13)).TextColor(k.text).SingleLine().MinWidth(0).Ellipsis("…").Tooltip(current)
 		if font != "" {
 			t.Font(font)
 		}
-		ui.Icon(c, icon("chevron-down")).Size(11, 11).TextColor(k.textMuted)
+		ui.Icon(c, icon("chevron-down")).Size(12, 12).TextColor(k.textMuted).Shrink(0)
 	})
 	if btn.Clicked() && !off {
 		if open {
@@ -884,16 +911,35 @@ func (v *tspPrefsView) menu(c *ui.Context, id string, ctl map[string]any, off bo
 		highlight = value
 	}
 	pop := ui.PopoverBase(c.Key("menu"), btn, &open, func(panel ui.Element) {
-		panel.Margin(4, 0, 0, 0).Padding(4).Radius(8).Background(k.panel).Border(1, k.panelBorder).Font(v.a.tspLook().font).
-			MinWidth(160).MaxWidth(340).Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.25))
+		w, h := c.Size()
+		width := max(1, min(340, w-24))
+		floatingPanel(c, k, panel, true).Margin(5, 0, 0, 0).Padding(5).Font(v.a.tspLook().font).
+			MinWidth(min(width, max(180, btn.Bounds().W))).MaxWidth(width).Clip()
+		if draft, ok := v.edit["draft"].(string); ok {
+			at := utf16Len(draft)
+			if cur, ok := v.edit["cursor"].(float64); ok {
+				at = int(cur)
+			}
+			ui.Row(c.Key("filter")).AlignItems(ui.Center).Gap(6).Padding(6, 8).Children(func() {
+				ui.Icon(c, icon("search")).Size(13, 13).TextColor(k.textMuted).Shrink(0)
+				pre, post := tspSplitAt(draft, at)
+				v.caretText(c, pre, post, "Filter options", "")
+			})
+			prefsRule(c, k)
+		}
 		pointed := ui.Local(panel, "pointed", func() string { return "" })
-		list := ui.Scroll(c.Key("options")).MaxHeight(300)
+		list := ui.Scroll(c.Key("options")).MaxHeight(min(300, h*0.4))
 		list.Children(func() {
 			col := ui.Column(c).Gap(1)
 			col.Children(func() {
-				for i, o := range opts {
-					item := ui.Row(c.Key(i)).Gap(6).AlignItems(ui.Start).Padding(4, 8).Radius(5).Cursor(ui.CursorPointer).FillWidth()
+				if len(opts) == 0 {
+					ui.Text(c, "No matching options").FontSize(v.a.tspText(13)).TextColor(k.textMuted).Padding(8)
+				}
+				for _, o := range opts {
+					item := ui.Row(c.Key(o[0])).Gap(8).AlignItems(ui.Start).Padding(6, 8).Radius(7).Cursor(ui.CursorPointer).FillWidth()
 					if o[0] == highlight {
+						item.Background(k.panelSel)
+					} else if item.Hovered() {
 						item.Background(k.hover)
 					}
 					tspReveal(item, o[0] == highlight)
@@ -902,14 +948,14 @@ func (v *tspPrefsView) menu(c *ui.Context, id string, ctl map[string]any, off bo
 						if o[0] == value {
 							mark = "✓"
 						}
-						ui.Text(c, mark).FontSize(v.a.tspText(12)).TextColor(k.busy).Width(12)
-						ui.Column(c).Gap(1).MinWidth(0).Children(func() {
-							t := ui.Text(c, o[1]).FontSize(v.a.tspText(12.5)).TextColor(k.text)
+						ui.Text(c, mark).FontSize(v.a.tspText(13)).TextColor(c.Theme().Accent).Width(v.a.tspText(13)).Shrink(0)
+						ui.Column(c).Gap(2).MinWidth(0).Children(func() {
+							t := ui.Text(c, o[1]).FontSize(v.a.tspText(13)).TextColor(k.text)
 							if font != "" {
 								t.Font(font)
 							}
 							if o[2] != "" {
-								ui.Text(c, o[2]).FontSize(v.a.tspText(11)).TextColor(k.textMuted)
+								ui.Text(c, o[2]).FontSize(v.a.tspText(12)).TextColor(k.textMuted)
 							}
 						})
 					})
@@ -945,10 +991,10 @@ func (v *tspPrefsView) stepper(c *ui.Context, id string, ctl map[string]any, off
 			text += unit
 		}
 	}
-	ui.Row(c.Key("step")).Gap(2).AlignItems(ui.Center).Padding(1).Radius(7).Background(k.bgLow).Border(1, k.cardBorder).Children(func() {
+	ui.Row(c.Key("step")).Gap(2).AlignItems(ui.Center).Padding(1).Radius(7).MaxWidthPercent(100).Background(k.card).Border(1, k.panelBorder).Children(func() {
 		button := func(name string, dir int) {
 			next, ok := tspPrefsStep(ctl, dir)
-			b := textButton(c.Key(name), k, name).Width(24)
+			b := textButton(c.Key(name), k, name).Size(24, 24).Padding(0)
 			if !ok || off {
 				b.Opacity(0.35)
 			}
@@ -957,7 +1003,7 @@ func (v *tspPrefsView) stepper(c *ui.Context, id string, ctl map[string]any, off
 			}
 		}
 		button("−", -1)
-		ui.Text(c, text).FontSize(v.a.tspText(12)).TextColor(k.text).MinWidth(44).TextAlign(ui.Center).SingleLine()
+		ui.Text(c, text).FontSize(v.a.tspText(13)).TextColor(k.text).MinWidth(44).TextAlign(ui.Center).SingleLine().Ellipsis("…").Tooltip(text)
 		button("+", 1)
 	})
 }
@@ -1043,10 +1089,15 @@ func (v *tspPrefsView) textField(c *ui.Context, id string, ctl map[string]any, o
 		return s
 	}
 	editing := v.editing(id)
-	field := ui.Row(c.Key("text")).AlignItems(ui.Center).Width(200).Height(24).Padding(0, 8).Radius(6).Background(k.bgLow).
-		Border(1, k.cardBorder).Clip().Cursor(ui.CursorText)
+	field := ui.Row(c.Key("text")).AlignItems(ui.Center).Width(240).MaxWidthPercent(100).MinHeight(28).Padding(4, 9).Radius(7).
+		Background(k.card).Border(1, k.panelBorder).Clip()
+	if !off {
+		field.Cursor(ui.CursorText)
+	}
 	if editing {
-		field.Border(1, k.busy)
+		field.BorderColor(c.Theme().Accent)
+	} else if !off && field.Hovered() {
+		field.BorderColor(k.textFaint)
 	}
 	field.Children(func() {
 		if editing {
@@ -1063,10 +1114,10 @@ func (v *tspPrefsView) textField(c *ui.Context, id string, ctl map[string]any, o
 			return
 		}
 		if value == "" {
-			ui.Text(c, placeholder).FontSize(v.a.tspText(12)).TextColor(k.textMuted).SingleLine()
+			ui.Text(c, placeholder).FontSize(v.a.tspText(13)).TextColor(k.textFaint).MinWidth(0).SingleLine().Ellipsis("…")
 			return
 		}
-		t := ui.Text(c, hide(value)).FontSize(v.a.tspText(12)).TextColor(k.text).SingleLine()
+		t := ui.Text(c, hide(value)).FontSize(v.a.tspText(13)).TextColor(k.text).MinWidth(0).SingleLine().Ellipsis("…")
 		if font != "" {
 			t.Font(font)
 		}
@@ -1086,27 +1137,31 @@ func (v *tspPrefsView) chips(c *ui.Context, id string, ctl map[string]any, off b
 	if v.editing(id) {
 		sel, _ = v.edit["option"].(string)
 	}
-	wrap := ui.Row(c.Key("chips")).Gap(5).Wrap().FillWidth()
+	wrap := ui.Row(c.Key("chips")).Gap(6).Wrap().FillWidth().MinWidth(0)
 	wrap.Children(func() {
 		for i, o := range tspPrefsOptions(ctl) {
 			on := slices.Contains(values, o[0])
-			chip := ui.Row(c.Key(i)).Gap(4).AlignItems(ui.Center).Padding(2, 9).Radius(10).Border(1, k.cardBorder).Cursor(ui.CursorPointer)
+			chip := ui.Row(c.Key(i)).Gap(5).AlignItems(ui.Center).MaxWidthPercent(100).MinHeight(28).Padding(4, 9).Radius(8).Border(1, k.panelBorder)
+			if !off {
+				chip.Cursor(ui.CursorPointer)
+			}
 			if on {
-				chip.Background(k.busy.Alpha(0.22)).Border(1, k.busy)
+				chip.Background(k.panelSel)
 			} else if chip.Hovered() && !off {
 				chip.Background(k.hover)
 			}
 			if o[0] == sel {
-				chip.Border(1.5, k.text)
+				chip.BorderColor(c.Theme().Accent)
 			}
+			tspReveal(chip, o[0] == sel)
 			if o[2] != "" {
 				chip.Tooltip(o[2])
 			}
 			chip.Children(func() {
 				if on {
-					ui.Text(c, "✓").FontSize(v.a.tspText(11)).TextColor(k.busy)
+					ui.Text(c, "✓").FontSize(v.a.tspText(12)).TextColor(c.Theme().Accent).Shrink(0)
 				}
-				ui.Text(c, o[1]).FontSize(v.a.tspText(12)).TextColor(k.text).SingleLine()
+				ui.Text(c, o[1]).FontSize(v.a.tspText(13)).TextColor(k.text).MinWidth(0)
 			})
 			if chip.Clicked() && !off {
 				v.change(id, tspMultiToggle(values, o[0]))
@@ -1142,13 +1197,15 @@ func (v *tspPrefsView) ordered(c *ui.Context, id string, ctl map[string]any, off
 	if v.editing(id) {
 		sel, _ = v.edit["option"].(string)
 	}
-	list := ui.Column(c.Key("order")).Gap(2).FillWidth()
+	list := ui.Column(c.Key("order")).Gap(2).FillWidth().MinWidth(0)
 	list.Children(func() {
 		pos := 0
 		for i, o := range order {
 			on := slices.Contains(values, o[0])
-			item := ui.Row(c.Key(i)).Gap(6).AlignItems(ui.Center).Padding(3, 6).Radius(6).FillWidth()
+			item := ui.Row(c.Key(i)).Gap(6).AlignItems(ui.Center).Padding(5, 6).Radius(7).FillWidth()
 			if o[0] == sel {
+				item.Background(k.panelSel)
+			} else if !off && item.Hovered() {
 				item.Background(k.hover)
 			}
 			tspReveal(item, o[0] == sel)
@@ -1165,7 +1222,7 @@ func (v *tspPrefsView) ordered(c *ui.Context, id string, ctl map[string]any, off
 					n = strconv.Itoa(at) + "."
 				}
 				ui.Text(c, n).FontSize(v.a.tspText(11)).TextColor(k.textMuted).Width(18).TextAlign(ui.End)
-				t := ui.Text(c, o[1]).FontSize(v.a.tspText(12.5)).SingleLine().Grow(1).MinWidth(0)
+				t := ui.Text(c, o[1]).FontSize(v.a.tspText(13)).Grow(1).MinWidth(0)
 				if on {
 					t.TextColor(k.text)
 				} else {
@@ -1236,14 +1293,19 @@ func (v *tspPrefsView) editorCard(c *ui.Context) {
 		return
 	}
 	k := v.k
-	card := ui.Scroll(c.Key("editor")).Absolute().Left(16).Right(16).TopPercent(12).MaxHeightPercent(76).
-		Radius(cardR).Background(k.panel).Border(1, k.panelBorder).Padding(12, 14).Shadow(0, 8, 28, 0, ui.RGBA(0, 0, 0, 0.3))
-	card.Children(func() {
-		col := ui.Column(c).Gap(8).FillWidth()
-		col.Children(func() {
-			for _, ch := range v.editor {
-				v.a.tspNode(c, k, v.t, v.p, v.sf, ch)
-			}
+	back := ui.Column(c.Key("editor-back")).Absolute().Fill().Padding(32, 16).AlignItems(ui.Center).Background(k.backdrop)
+	if back.Pressed() {
+		v.a.surfacePressed(v.t, v.p)
+	}
+	back.Children(func() {
+		card := floatingPanel(c, k, ui.Scroll(c.Key("editor")), false).FillWidth().MaxWidth(620).MaxHeightPercent(100).
+			MinHeight(0).Padding(16, 18).Font(v.a.tspLook().font).Clip()
+		card.Children(func() {
+			ui.Column(c).Gap(12).FillWidth().Children(func() {
+				for _, ch := range v.editor {
+					v.a.tspNode(c, k, v.t, v.p, v.sf, ch)
+				}
+			})
 		})
 	})
 }
@@ -1263,7 +1325,7 @@ func (v *tspPrefsView) marked(c *ui.Context, s string, size float32, color ui.Co
 		}
 		sp := ui.Span{Text: string(rs[start:i]), Size: v.a.tspText(size), Color: color}
 		if marks[start] {
-			sp.Background, sp.Color = v.k.busy.Alpha(0.3), v.k.text
+			sp.Background, sp.Color = c.Theme().Accent.Alpha(0.22), v.k.text
 		}
 		spans = append(spans, sp)
 		start = i

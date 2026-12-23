@@ -28,7 +28,8 @@ func (a *App) tspPrompt(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pa
 	}
 	// 12 DIP under it keep its tools, which hang below, off what follows
 	// (a thought's copy button).
-	row := ui.Column(key).FillWidth().AlignItems(ui.End).Margin(4, 0, 12, 0)
+	// Include both spaces in the measured row, even when it is culled.
+	row := ui.Column(key).FillWidth().AlignItems(ui.End).Padding(4, 0, 12, 0)
 	was := a.tspShowTools
 	a.tspShowTools = a.tspRevealing(c, p, sf, n.ID, row.Hovered())
 	row.Children(func() {

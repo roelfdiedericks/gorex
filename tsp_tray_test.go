@@ -201,6 +201,20 @@ func TestTrayInDock(t *testing.T) {
 	if _, ok := tt.Find("Back to the main session"); !ok {
 		t.Errorf("MAIN does not go back while a subagent shows: %q", tt.Texts())
 	}
+	tt.Advance(time.Second)
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	st := p.trayOf(sf.Image)
+	if st.open || a.focusReq != p {
+		t.Fatalf("Escape from a dot's card: open=%t, focus returned=%t", st.open, a.focusReq == p)
+	}
+	// trayQuiet uses a wall-clock deadline, not the tester's animation clock.
+	st.rowUntil = time.Unix(1, 0)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText("+33") || tt.HasText("Doing 1") {
+		t.Errorf("Escape did not restore the dots: %q", tt.Texts())
+	}
 }
 
 // TestTrayDotCards: the quiet tray has dots of the 8 newest cards, newest
@@ -257,6 +271,24 @@ func TestTrayOnComposer(t *testing.T) {
 	}
 	if p.trayOf(sf.Image).scroll.MaxX <= 0 {
 		t.Error("eight cards in 760 DIPs do not scroll")
+	}
+
+	// The card gets the keys back before the row has finished closing.
+	// Removing the row must not replace the focused editor.
+	editor.Children = []*rex.TSPNode{{ID: "input", Kind: "editor", Props: map[string]any{"text": "draft"}}}
+	p.composerFocus = true
+	tt.Frame()
+	tt.Frame()
+	if !p.composerFocused {
+		t.Fatal("composer did not take focus under the tray")
+	}
+	tray.Props["quiet"] = true
+	tt.Frame()
+	p.trayOf(sf.Image).rowUntil = time.Unix(1, 0)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !p.composerFocused || tt.HasText("Doing 1") {
+		t.Errorf("quiet tray lost the focused editor or left its cards behind: %q", tt.Texts())
 	}
 }
 

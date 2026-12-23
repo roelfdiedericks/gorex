@@ -2,31 +2,95 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
-// tspToken is a piece of code and its class of syntax (syntaxColor), ""
-// for plain text.
+// Absolute ends, not substrings: a token must not keep the entire source
+// from the frame in which it first appeared alive.
 type tspToken struct {
-	text, class string
+	end   int
+	class string
 }
 
-// tspSyntaxMax is the most code tspSyntax colors; longer code is plain.
-const tspSyntaxMax = 64 << 10
+// The editor's lexers carry a small state across lines (block comments,
+// raw strings, etc.). Save a checkpoint *before* the unfinished line.
+type tspLexer struct {
+	lang, path string
+	lexer      editor.Tokenizer
+	scratch    []editor.Token
+	state      uint64
+	prefix     int
+}
 
-// tspSyntax is code's tokens by Chroma's lexer of its language, else of
-// its file's name; nil when Chroma knows neither, or the code is long.
-// The tokens are kept by language and code, as a block draws every frame.
-func (a *App) tspSyntax(lang, path, code string) []tspToken {
-	if code == "" || len(code) > tspSyntaxMax || (lang == "" && path == "") {
-		return nil
+func (v *tspCodeView) tokenize(first int) {
+	s := &v.syntax
+	if first == 0 {
+		l := editor.LanguageNamed(s.lang)
+		if l == nil && s.path != "" {
+			l = editor.LanguageFor(s.path)
+		}
+		if l != nil {
+			s.lexer = l.Tokenizer
+		}
+		s.state, s.prefix = 0, 0
 	}
-	key := lang + "\x00" + path + "\x00" + code
-	if toks, ok := a.tspSyntaxes[key]; ok {
-		return toks
+	if s.lexer == nil {
+		v.tokens = tspChroma(s.lang, s.path, v.text)
+		return
+	}
+	v.tokens = v.tokens[:s.prefix]
+	state := s.state
+	for i := first; i < len(v.lines); i++ {
+		l := &v.lines[i]
+		if i == len(v.lines)-1 {
+			s.prefix, s.state = len(v.tokens), state
+		}
+		s.scratch, state = s.lexer.Tokenize(v.text[l.start:l.end], state, s.scratch[:0])
+		for _, tok := range s.scratch {
+			v.tokens = append(v.tokens, tspToken{l.start + tok.End, tspEditorClass(tok.Kind)})
+		}
+		if l.end < len(v.text) {
+			v.tokens = append(v.tokens, tspToken{end: l.end + 1})
+		}
+	}
+}
+
+func tspEditorClass(t editor.TokenKind) string {
+	switch t {
+	case editor.TokenKeyword, editor.TokenMeta:
+		return "kw"
+	case editor.TokenType, editor.TokenTag:
+		return "type"
+	case editor.TokenFunction:
+		return "fn"
+	case editor.TokenVariable, editor.TokenProperty:
+		// The editor uses these for ordinary identifiers too. Honor a
+		// supplied syntaxVariable color, not the terminal's error red.
+		return "identifier"
+	case editor.TokenAttribute:
+		return "var"
+	case editor.TokenNumber, editor.TokenConstant:
+		return "num"
+	case editor.TokenString, editor.TokenEscape, editor.TokenRegexp:
+		return "str"
+	case editor.TokenComment:
+		return "comment"
+	case editor.TokenOperator:
+		return "op"
+	}
+	return ""
+}
+
+// Chroma covers languages without a line lexer. Keep the existing size
+// bound for those grammars, which must parse the whole source.
+func tspChroma(lang, path, code string) []tspToken {
+	if code == "" || len(code) > 64<<10 || lang == "" && path == "" {
+		return nil
 	}
 	var lexer chroma.Lexer
 	if lang != "" {
@@ -35,25 +99,32 @@ func (a *App) tspSyntax(lang, path, code string) []tspToken {
 	if lexer == nil && path != "" {
 		lexer = lexers.Match(filepath.Base(path))
 	}
+	if lexer == nil {
+		return nil
+	}
+	it, err := lexer.Tokenise(nil, code)
+	if err != nil {
+		return nil
+	}
 	var toks []tspToken
-	if lexer != nil {
-		if it, err := chroma.Coalesce(lexer).Tokenise(nil, code); err == nil {
-			for _, tok := range it.Tokens() {
-				class := tspSyntaxClass(tok.Type)
-				if n := len(toks); n > 0 && toks[n-1].class == class {
-					toks[n-1].text += tok.Value
-					continue
-				}
-				toks = append(toks, tspToken{tok.Value, class})
-			}
+	for pos := 0; pos < len(code); {
+		tok := it()
+		if tok == chroma.EOF {
+			break
+		}
+		// Never apply normalized lexer offsets to the original source.
+		part := tok.Value[:min(len(tok.Value), len(code)-pos)]
+		if !strings.HasPrefix(code[pos:], part) {
+			return nil
+		}
+		pos += len(part)
+		class := tspSyntaxClass(tok.Type)
+		if n := len(toks); n > 0 && toks[n-1].class == class {
+			toks[n-1].end = pos
+		} else {
+			toks = append(toks, tspToken{pos, class})
 		}
 	}
-	// Streamed code changes every frame: the cache starts over rather
-	// than keep each step of it.
-	if a.tspSyntaxes == nil || len(a.tspSyntaxes) >= 256 {
-		a.tspSyntaxes = map[string][]tspToken{}
-	}
-	a.tspSyntaxes[key] = toks
 	return toks
 }
 
@@ -94,6 +165,8 @@ func (a *App) syntaxColor(k *colors, class string) ui.Color {
 		slot, fallback = "syntaxComment", k.textMuted
 	case "kw":
 		slot, fallback = "syntaxKeyword", ansi[4]
+	case "identifier":
+		slot, fallback = "syntaxVariable", k.text
 	case "var":
 		slot, fallback = "syntaxVariable", ansi[1]
 	case "str":

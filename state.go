@@ -82,16 +82,19 @@ type Pane struct {
 	term   *terminal.Terminal
 	stream *rex.Stream
 	// surfaces are the session's surfaces of the Tern Surface Protocol,
-	// as the server last sent them, drawn over the terminal
-	// (tsp_view.go); surfaceRows are the rows the window last told the
-	// server each live inline one needs, and its dock's.
-	surfaces    []rex.Surface
-	surfaceRows map[string]tspSize
+	// as the server last sent them, drawn over the terminal (tsp_view.go).
+	surfaces []rex.Surface
 	// mirror is the window's copy of the session's surfaces, which
-	// surfaces is the list of; tspHints are the hints of the ops it took
-	// (reveal, scroll, focus), for the next frame to act on.
-	mirror   rex.SurfaceMirror
-	tspHints []rex.SurfaceHint
+	// surfaces is the list of. Reveal and scroll run on the next frame;
+	// focus waits for the target surface's terminal placement.
+	mirror       rex.SurfaceMirror
+	tspHints     []rex.SurfaceHint
+	tspFocus     tspFieldFocus
+	tspOut       tspOutbox
+	tspReviews   map[tspViewKey]*tspReview
+	tspDocs      map[tspViewKey]*tspDocState
+	tspJSONViews map[tspViewKey]*tspJSONView
+	tspMenus     map[tspViewKey]*tspMenuState
 	// tspPending are the hints the pane acts on as it draws, waiting
 	// for their nodes; hostBounds the terminal's box, as the last frame
 	// laid it out.
@@ -105,9 +108,8 @@ type Pane struct {
 	// keptFrames counts the frames each kept surface was drawn, by
 	// anchor: its content is measured from the second.
 	keptFrames map[uint32]int
-	// surfacesLive is how many of them were open at the last frame: one
-	// more gives the terminal the focus.
-	surfacesLive int
+	// A program can reopen the same surface id between two draws.
+	frontSurface *rex.TSPNode
 	// elapsed is when the window first saw each live timer of a surface
 	// (by anchor and node id) and the age it had then.
 	elapsed map[string]elapsedStart
@@ -118,9 +120,14 @@ type Pane struct {
 	// folds is how the user folded a surface's collapsible nodes (by
 	// anchor and node id), over what the program said.
 	folds map[string]bool
-	// codeMore are the code blocks of the pane's surfaces whose preview
-	// the user opened to show them whole, by surface image and node id.
-	codeMore map[string]bool
+	// A preview stays expanded across content changes and culling, but
+	// not across replacement, even when the program reuses the wire ID.
+	codeMore map[tspViewKey]*rex.TSPNode
+	tspCodes map[tspViewKey]*tspCodeView
+	tspDiffs map[tspViewKey]*tspDiffView
+	// Only the topmost live Tape captures keys, including during focus changes.
+	tspTapes     map[tspViewKey]*tapeView
+	tspTapeModal *rex.TSPNode
 	// workScans are how the main regions of the pane's surfaces read as
 	// runs of work, by surface image, and workFolds the runs and steps
 	// the user opened, by surface image and key (tsp_fold.go).
@@ -129,20 +136,15 @@ type Pane struct {
 	// rails are the texts of the pane's surfaces' thoughts read as steps,
 	// railOpen the steps the user opened or folded, and railSeen when
 	// each streamed last, by surface image and node id (tsp_rail.go).
-	rails    map[string]*railText
-	railOpen map[string]bool
-	railSeen map[string]time.Time
-	// shellHover is the step under the pointer in each shell node of the
-	// pane's surfaces, by surface image and node id (tspShell).
-	shellHover map[string]string
+	rails      map[string]*railText
+	railOpen   map[string]bool
+	railSeen   map[string]time.Time
+	tspShells  map[tspViewKey]*tspShellView
+	tspOutputs map[tspViewKey]*tspOutputView
 	// tspRevealAt is when the pointer was last over each message of the
 	// pane's surfaces whose footer or tools show under it, by surface
 	// image and node id (tspRevealing).
 	tspRevealAt map[string]time.Time
-	// tspFollows are the scroll of the pane's surfaces' bounded output
-	// blocks, and how many lines each had, by surface image and node id
-	// (tspFollowOf).
-	tspFollows map[string]*tspFollow
 	// tspScopesOpen are the pickers' groups of scopes open in their scope
 	// column, by picker and group (tspScopeOpen).
 	tspScopesOpen map[string]*bool
@@ -162,7 +164,7 @@ type Pane struct {
 	// meter in the last frame, which raises it (tspComposer).
 	tspMeterHot bool
 	// pasteText tells that GoRex itself pasted text into the terminal
-	// (a large paste for omp, an upload's paths), and pasteImage that the
+	// (an omp prompt paste, an upload's paths), and pasteImage that the
 	// paste being offered to the program is an image (pasteStatus).
 	pasteText, pasteImage bool
 	// composerAt is the frame that drew a live surface's composer field
@@ -179,29 +181,23 @@ type Pane struct {
 	// tspSized is what the last frames measured of the nodes of the
 	// surfaces' long lists, by surface and node, which those far from the
 	// view are drawn as space of (tsp_cull.go); tspView is the terminal's
-	// box as a frame last laid it out, and tspSettles how each surface
-	// settles after the width changed.
-	tspSized   map[tspCullKey]*tspSizedNode
-	tspView    ui.Rect
-	tspSettles map[uint32]*tspSettle
+	// box as a frame last laid it out. Each inline surface has its own
+	// reading position and row reporter, keyed by terminal image.
+	tspSized map[tspCullKey]*tspSizedNode
+	tspView  ui.Rect
+	tspViews map[uint32]*tspViewport
 	// tspOverlayScroll is how far each overlay, or pane of an overlay's
 	// sheet, scrolls, by node, which its scroller tracks and scroll ops
 	// move; tspOverlayH how tall it was laid out, for a page.
 	tspOverlayScroll map[string]*ui.ScrollState
 	tspOverlayH      map[string]float32
-	// tspNeed is how many rows each inline surface's content took in the
-	// last frame (by anchor), more than it has when its head is cut.
-	tspNeed map[uint32]int
-	// tspTop is where each live docked surface's content started below
-	// its anchor in the last frame laid out, where a frame scrolled back
-	// puts it when none of its nodes is in view (by anchor).
-	tspTop map[uint32]float32
 	// hudOpen tells which of the dock's HUD pills show their popover (a
 	// checklist's whole plan), by anchor and node id.
 	hudOpen map[string]*bool
-	// fields are the programs' text fields the pane draws natively, by
-	// anchor and node id (tsp_field.go).
-	fields map[string]*tspField
+	// Native fields, an ordered composer paste, and picker requests.
+	fields      map[tspViewKey]*tspField
+	tspPaste    *tspPaste
+	tspConfirms map[tspViewKey]*tspConfirm
 	// files is a browser pane's tree, and edit an editor pane's file.
 	files *browserState
 	edit  *fileView
@@ -398,13 +394,11 @@ type App struct {
 	keeping   string
 	awaySince time.Time
 	lostAt    time.Time
-	// elapsedDue tells that a frame is due in a second, for the live
-	// timers of surfaces (tsp_view.go); shimmerDue that one is due for
-	// the shimmers' next step (tsp_kinds.go).
-	elapsedDue, shimmerDue bool
 	// tspHead tells that a surface's head slot is being drawn, whose
 	// text is not selectable: a click on it folds.
-	tspHead bool
+	tspHead   bool
+	tspGroup  tspButtonGroup
+	tspReview *tspReview
 	// elCut tells that the items of a one-line run whose block cuts its
 	// text with an ellipsis (text-overflow) are being drawn: they shrink
 	// and end in "…" where the block is too narrow (tsp_el.go elRun).
@@ -421,8 +415,9 @@ type App struct {
 	// tspList and tspSelected are the list being drawn and its selected
 	// item; tspOverlays the overlays of the surface being drawn, which
 	// float over it after it.
-	tspList, tspSelected string
-	tspOverlays          []*rex.TSPNode
+	tspList, tspListRole, tspSelected string
+	tspOverlays                       []*rex.TSPNode
+	tspFooter                         *rex.TSPNode // drawn below the scrolling body
 	// tspDock is the dock region of the surface being drawn, which
 	// floats at the bottom of the pane after it; tspPinned tells that
 	// what is being drawn is pinned over the pane (the dock, overlays),
@@ -442,38 +437,38 @@ type App struct {
 	// own, as the dock's composer card is theirs (tspComposer).
 	tspFieldBare bool
 	// tspFlat counts the tool bodies being drawn: the cards and tools in
-	// one are drawn bare, as sections of its frame. tspToolName is the
-	// name of the innermost of them (read, edit…), whose file rows open
-	// their files at the lines they name (line_marks.go).
+	// one are drawn bare, as sections of its frame. Keep the innermost
+	// tool and its current file row for links to the lines they name.
 	tspFlat     int
-	tspToolName string
+	tspToolBody *rex.TSPNode
+	tspRowFile  tspToolFile
+	// A code preview in a folded tool opens the tool; once open its
+	// code shows whole, not behind a second disclosure.
+	tspToolOpen bool
+	tspToolFold *rex.TSPNode
 	// tspBeading tells that a running call's body is being drawn, whose
 	// helper call rows leave their beads in tspBeads for its line
 	// (tspRunLine).
 	tspBeading bool
 	tspBeads   []tspBead
-	// tspSyntaxes are code blocks' tokens, by language or file name and
-	// code (tspSyntax).
-	tspSyntaxes map[string][]tspToken
 	// tspPane is the pane whose surfaces are being drawn, over which
 	// their file links open; tspLinkClicked tells that a click in this
 	// frame opened a file link, which a head around it does not fold.
 	tspPane        *Pane
 	tspLinkClicked bool
 	// tspReveal are the nodes the pane being drawn is to bring into
-	// view, by id, with where; tspFocus the field to focus;
+	// view, by id, with where;
 	// tspSearchArmed the prefs search field clicked, which draws a caret
 	// until the program's search takes it (tspPrefsView.search).
 	tspReveal      map[string]string
-	tspFocus       string
 	tspSearchArmed string
 	// tspLogged is the layout tspLayoutLog logged last, by pane and
 	// surface.
-	tspLogged map[string]string
-	// tspImages are the programs' blobs decoded, by id; tspZoom is the
-	// picture shown over a pane, which zooms and pans (tsp_zoom.go).
-	tspImages map[string]*ui.Bitmap
-	tspZoom   *tspViewer
+	tspLogged     map[string]string
+	tspFrameStart time.Time
+	// Content-addressed pictures and the viewer over a pane.
+	tspBlobs tspBlobCache
+	tspZoom  *tspViewer
 	// ansiThemes are the terminal's themes by the appearance's names, for
 	// the colors of programs' output in surfaces (ansiPalette).
 	ansiThemes struct {
@@ -491,6 +486,9 @@ type App struct {
 	// tspInOverlay tells that an overlay's nodes are being drawn, which
 	// draw as Tern's sheets do.
 	tspInOverlay bool
+	// Slash commands and path completions put the detail beside the
+	// label so the choices fit between the draft and the pane edge.
+	tspCompleting bool
 	// tspInRun tells that a segment of a run's box is being drawn
 	// (tspRun), which draws no frame of its own.
 	tspInRun bool
@@ -516,6 +514,7 @@ type App struct {
 	tspTaken    map[string]bool
 	tspWorkDraw bool
 	tspUnfold   map[string]bool
+	tspGallery  *workRun // while drawing a run with result pictures
 	// tspCurrentThought is the thought section the main region being
 	// drawn ends with, which nothing follows (tsp_rail.go).
 	tspCurrentThought string
@@ -763,6 +762,9 @@ func closed(ch <-chan struct{}) bool {
 
 // attach makes the pane's terminal, attached to its session.
 func (a *App) attach(p *Pane, cols, rows int) {
+	if a.tspZoom != nil && a.tspZoom.pane == p {
+		a.tspZoom = nil
+	}
 	light, dark := termThemes(&a.eff)
 	if p.SID == "" {
 		term, err := terminal.New(terminal.Options{Conn: nopConn{}, Transparent: true, Font: termFont, Theme: light, DarkTheme: dark})
@@ -791,6 +793,10 @@ func (a *App) attach(p *Pane, cols, rows int) {
 	// the same pane, as when the settings remake it: its exit is not the
 	// session's.
 	stream := p.stream
+	p.tspViews = nil
+	p.tspOut.send = stream.TSPEvent
+	p.tspFocus = tspFieldFocus{}
+	p.sweepTSPPaste()
 	stream.OnSurfaces(func(set *rex.SurfaceSet, updates []rex.SurfaceUpdate) {
 		update(func() {
 			if p.stream != stream {
@@ -800,6 +806,7 @@ func (a *App) attach(p *Pane, cols, rows int) {
 			// attaches, then by the ops the programs apply.
 			if set != nil {
 				p.mirror.Reset(set)
+				p.sweepTSPConfirms()
 			}
 			for _, u := range updates {
 				hints, ok := p.mirror.Update(u)
@@ -807,46 +814,30 @@ func (a *App) attach(p *Pane, cols, rows int) {
 					log.Printf("tsp: an update of surfaces out of order (%d after %d)", u.V, p.mirror.Version())
 					break
 				}
-				p.tspHints = append(p.tspHints, hints...)
-				for _, h := range hints {
-					if h.Op == "toast" {
-						a.tspToast(p, h)
-					}
-				}
+				p.sweepTSPConfirms()
+				a.queueTSPHints(p, hints)
 			}
 			sfs := p.mirror.List()
 			p.surfaces = sfs
-			p.sweepTimers()
-			a.sweepToasts(p)
-			// The rows told for a surface stand until the server's
-			// anchor has them, or the surface is gone.
-			for id, size := range p.surfaceRows {
-				live := false
-				for i := range sfs {
-					if sfs[i].ID == id && !sfs[i].Closed && (sfs[i].Rows != size.rows || sfs[i].Dock != size.dock) {
-						live = true
-					}
-				}
-				if !live {
-					delete(p.surfaceRows, id)
-				}
+			if len(sfs) == 0 && a.tspZoom != nil && a.tspZoom.pane == p {
+				a.tspZoom = nil
 			}
-			a.changed()
+			p.sweepTimers()
+			oldTape := p.tspTapeModal
+			p.sweepTSPViews()
+			if oldTape != nil && p.tspTapeModal == nil && a.tab() != nil && a.tab().Focus == p {
+				a.focusReq = p
+			}
+			a.sweepToasts(p)
+			// win.Update already requests a frame. A surface update
+			// changes no saved window layout.
 		})
 	})
 	stream.OnBlob(func(id, mime string, data []byte) {
-		bm, err := ui.DecodeBitmap(data)
-		if err != nil {
-			return
-		}
 		update(func() {
-			// The last images programs sent; a surface shows a blob's
-			// alt text until its image is here.
-			if a.tspImages == nil || len(a.tspImages) >= 128 {
-				a.tspImages = map[string]*ui.Bitmap{}
+			if p.stream == stream && !p.closed {
+				a.tspStoreBlob(id, mime, data)
 			}
-			a.tspImages[id] = bm
-			a.changed()
 		})
 	})
 	term, err := terminal.New(terminal.Options{
@@ -889,7 +880,10 @@ func (a *App) attach(p *Pane, cols, rows int) {
 			})
 			return true
 		},
-		OnKey: func(_ ui.Modifiers, key ui.Key) bool {
+		OnKey: func(mods ui.Modifiers, key ui.Key) bool {
+			if p.tspTapeModal != nil || a.tspConfirmKey(p, mods, key) || key != ui.KeyEscape && p.tspReviewLocked() {
+				return true
+			}
 			if p.ended {
 				// The ssh of a plain host ended: Enter connects again,
 				// and other keys go nowhere.
@@ -904,6 +898,9 @@ func (a *App) attach(p *Pane, cols, rows int) {
 		},
 		// The letter typed after the key bar's Ctrl or Alt goes with it.
 		OnText: func(text string) bool {
+			if p.tspTapeModal != nil || a.tspConfirmKey(p, 0, ui.KeyUnknown) || p.tspReviewLocked() {
+				return true
+			}
 			if a.keyMods == 0 || p.term == nil {
 				return false
 			}
@@ -912,7 +909,11 @@ func (a *App) attach(p *Pane, cols, rows int) {
 			return took
 		},
 		OnPasteStatus: func(pr terminal.PasteProgress) {
-			update(func() { a.pasteStatus(p, pr.Status, int(pr.Sent), int(pr.Total)) })
+			update(func() {
+				if p.stream == stream && !p.closed {
+					a.pasteStatus(p, pr.Status, int(pr.Sent), int(pr.Total))
+				}
+			})
 		},
 		// Files dropped on a host's terminal go to the host first, and
 		// their paths there are pasted; on this machine's, the terminal

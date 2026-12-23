@@ -10,117 +10,154 @@ import (
 	"gorex/internal/rex"
 )
 
-// tspPicker draws a picker (kind picker), a modal sheet over the pane: a
-// head of icon, title and subtitle with the count, the program's search
-// field (its keys stay the program's), tabs, a scope column, the rows in
-// the program's order with their group headers, facts in columns, the
-// selected row's preview below or beside, a confirm strip, a chip strip
-// and the action bar. A click on a row selects it, a second activates
-// it; tabs, scopes, chips, the confirm and the actions send actions; the
-// backdrop sends close.
-func (a *App) tspPicker(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) {
-	pr := n.Props
-	send := func(ev map[string]any) {
-		if sf.Closed {
+// A picker is either a dialog, a compact list at the composer, or a
+// completion at the caret. Only the first two take the editor's keys.
+// The program owns the catalogue, the selected row and all actions.
+type pickerView struct {
+	a  *App
+	k  *colors
+	t  *Tab
+	p  *Pane
+	sf *rex.Surface
+	n  *rex.TSPNode
+
+	fit                pickerFit
+	data               *pickerData
+	confirm            *tspConfirm
+	inline, snug, rail bool
+	search             string
+	scopeW, listW      float32
+	columns            []pickerColumn
+}
+
+func (v *pickerView) send(ev map[string]any) {
+	key := tspViewKey{v.sf.ID, v.sf.Image, v.n.ID}
+	if !v.p.tspLive(key, v.n) || v.p.tspConfirms[key] != v.confirm {
+		return
+	}
+	if cf := v.confirm; cf != nil {
+		act, _ := ev["act"].(string)
+		if len(ev) != 2 || ev["ev"] != "action" || !cf.take(v.p, v.n, act) {
 			return
 		}
-		ev["sf"], ev["id"] = sf.ID, n.ID
-		a.tspSend(p, ev)
+	} else if v.n.Props["confirm"] != nil {
+		return
 	}
-	// Whatever was clicked (a tab, a scope, a chip), the keys stay the
-	// program's: the terminal takes the focus back from MyGo's control.
-	act := func(act, value string) {
-		a.surfacePressed(t, p)
-		ev := map[string]any{"ev": "action", "act": act}
-		if value != "" {
-			ev["value"] = value
+	v.a.surfacePressed(v.t, v.p)
+	v.a.tspDispatch(v.p, v.sf, v.n, ev)
+}
+
+func (v *pickerView) act(action, value string) {
+	ev := map[string]any{"ev": "action", "act": action}
+	if value != "" {
+		ev["value"] = value
+	}
+	v.send(ev)
+}
+
+func (a *App) tspPicker(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode, host ui.Rect) {
+	pr := n.Props
+	inline := pr["modal"] == false
+	if inline && (a.tab() != t || t.Focus != p) {
+		return
+	}
+	v := pickerView{a: a, k: k, t: t, p: p, sf: sf, n: n, inline: inline, snug: pr["density"] == "snug"}
+	v.confirm = p.tspConfirmFor(sf, n)
+	if !inline {
+		back := ui.Box(c.Key("tsp-back-" + n.ID)).Absolute().Fill().Background(k.backdrop)
+		if back.Clicked() {
+			v.act("close", "")
 		}
-		send(ev)
 	}
-	back := ui.Box(c.Key("tsp-back-" + n.ID)).Absolute().Fill().Background(k.backdrop)
-	if back.Clicked() {
-		a.surfacePressed(t, p)
-		act("close", "")
+	sheet := ui.Column(c.Key("tsp-picker-" + n.ID)).Absolute().Font(a.tspLook().font).Clip()
+	if inline {
+		sheet.KeepFocus()
 	}
+	v.data = ui.Local(sheet, "catalogue", func() pickerData { return pickerData{} })
+	if v.data == nil {
+		return
+	}
+	v.data.update(n)
 	size, _ := pr["size"].(string)
-	width := map[string]float32{"md": 64, "lg": 82, "screen": 98}[size]
-	if width == 0 {
-		width = 82
+	preview, _ := pr["preview"].(string)
+	if len(n.Children) == 0 {
+		preview = "none"
 	}
-	// Drawn as Tern's sheets: the head over a hairline, the rows (and
-	// the scopes before them) in the middle with the preview in a pane
-	// of its own at the right, the actions under a hairline; MyGo's own
-	// controls for the tabs and the actions.
-	sheet := ui.Column(c.Key("tsp-picker-"+n.ID)).Absolute().LeftPercent((100-width)/2).WidthPercent(width).TopPercent(4).MaxHeightPercent(92).
-		Radius(cardR).Background(k.panel).Border(1, k.panelBorder).Font(a.tspLook().font).Clip()
+	v.search, _ = pr["search"].(string)
+	at, _ := pr["anchor"].(map[string]any)
+	fieldID, _ := at["caret"].(string)
+	var composer, caret ui.Rect
+	if size == "md" && (pr["anchor"] == "composer" || fieldID != "") && tspDocked(sf) {
+		composer = p.tspCard
+		if fieldID != "" && v.search != "bar" {
+			if field, ok := a.overlayAnchor(p, at); ok {
+				caret = v.caret(field.r, fieldID)
+			}
+		}
+	}
+	if v.search == "bar" && (v.confirm != nil || composer.W <= 0 || host.W < narrowWidth) {
+		v.search = "head"
+	}
+	v.fit = fitPicker(host, composer, caret, size, v.height(), v.search == "bar", pr["flow"] == "up", preview == "aside")
+	r := v.fit.sheet
+	if size == "screen" {
+		sheet.Background(k.panel)
+	} else {
+		floatingPanel(c, k, sheet, v.fit.anchored)
+	}
+	sheet.Left(r.X).Top(r.Y).Width(r.W).Height(r.H)
+	mode := v.fit.preview(preview)
+	scopes, _ := pr["scopes"].([]any)
+	if v.confirm == nil && len(scopes) > 0 && v.search != "bar" {
+		v.rail = pr["scopeStyle"] == "rail" || r.W < 760
+		if v.rail {
+			v.scopeW = 48
+		} else {
+			v.scopeW = 222
+		}
+	}
+	var sideW float32
+	if mode == "side" {
+		sideW = min(384, r.W*0.31)
+	}
+	v.listW = r.W - v.scopeW - sideW
+	v.columns = pickerColumns(pr, v.listW, a.tspText(1))
+	wasOverlay := a.tspInOverlay
+	a.tspInOverlay = true
+	defer func() { a.tspInOverlay = wasOverlay }()
+	if v.confirm != nil {
+		v.confirmKeys(c, sheet)
+	}
 	sheet.Children(func() {
-		a.tspPickerHead(c, k, t, p, sf, n)
+		if v.search != "list" && v.search != "bar" && v.search != "none" {
+			v.header(c, false)
+		}
 		mid := ui.Row(c.Key("mid")).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch)
 		mid.Children(func() {
-			if scopes, _ := pr["scopes"].([]any); len(scopes) > 0 {
-				a.tspPickerScopes(c, k, p, n, scopes, act)
+			if v.scopeW != 0 {
+				v.scopes(c, scopes)
 			}
-			main := ui.Column(c.Key("main")).Gap(8).Grow(1).MinHeight(0).MinWidth(0).Padding(12, 14, 10, 14)
+			main := ui.Column(c.Key("main")).Grow(1).MinHeight(0).MinWidth(0)
 			main.Children(func() {
-				if tabs, _ := pr["tabs"].([]any); len(tabs) > 0 {
-					active, _ := pr["tab"].(string)
-					ids := make([]string, len(tabs))
-					labels := make([]string, len(tabs))
-					chosen := 0
-					for i, tb := range tabs {
-						tb, _ := tb.(map[string]any)
-						ids[i], _ = tb["id"].(string)
-						labels[i] = tspPlain(tb["label"], "")
-						if s, ok := tb["label"].(string); ok {
-							labels[i] = s
-						}
-						if count, ok := tb["count"].(float64); ok {
-							labels[i] += fmt.Sprintf(" %d", int(count))
-						}
-						if ids[i] == active {
-							chosen = i
-						}
-					}
-					// The strip clips inside the list pane and scrolls sideways
-					// without bars, as Tern's .pk-tabs; the segmented keeps its
-					// full width so its track wraps every tab.
-					ui.ScrollHorizontal(c.Key("tabstrip")).FillWidth().Shrink(0).Scrollbars(false).Children(func() {
-						seg := ui.Segmented(c.Key("tabs"), &chosen, labels...).Label("View").AlignSelf(ui.Start).Shrink(0)
-						if seg.Changed() {
-							act("tab", ids[chosen])
-						}
-					})
+				if v.search == "list" {
+					v.header(c, true)
 				}
-				a.tspPickerList(c, k, t, p, sf, n, send, act)
-				if preview, _ := pr["preview"].(string); preview == "below" && len(n.Children) > 0 {
-					a.tspPickerPreview(c, k, t, p, sf, n)
+				if tabs, _ := pr["tabs"].([]any); v.confirm == nil && len(tabs) > 0 {
+					v.tabs(c, tabs)
+				}
+				v.list(c)
+				if mode == "below" {
+					v.preview(c, ui.Scroll(c.Key("below")).FillWidth().HeightPercent(36).BorderWidth(1, 0, 0, 0).BorderColor(k.panelBorder))
 				}
 			})
-			if preview, _ := pr["preview"].(string); (preview == "side" || preview == "") && len(n.Children) > 0 {
-				side := ui.Scroll(c.Key("side")).WidthPercent(40).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(k.panelBorder)
-				side.Children(func() {
-					ui.Column(c).Gap(a.tspGap(8)).FillWidth().Padding(18, 20).Children(func() {
-						for _, ch := range n.Children {
-							a.tspNode(c, k, t, p, sf, ch)
-						}
-					})
-				})
+			if mode == "side" {
+				v.preview(c, ui.Scroll(c.Key("side")).Width(sideW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(k.panelBorder))
 			}
 		})
-		if cf, ok := pr["confirm"].(map[string]any); ok {
-			strip := ui.Row(c.Key("confirm")).Gap(8).AlignItems(ui.Center).FillWidth().Padding(8, 18).Background(k.attention.Alpha(0.15))
-			strip.Children(func() {
-				a.tspRich(c, k, cf["text"], 12, false).Grow(1)
-				label, _ := cf["label"].(string)
-				if label == "" {
-					label = "Confirm"
-				}
-				if ui.PrimaryButton(c.Key("confirm-btn"), label).Clicked() {
-					what, _ := cf["act"].(string)
-					act(what, "")
-				}
-			})
+		if v.confirm != nil {
+			return
 		}
+		act := v.act
 		if st, ok := pr["strip"].(map[string]any); ok {
 			items, _ := st["items"].([]any)
 			selected, _ := st["selected"].(string)
@@ -143,13 +180,16 @@ func (a *App) tspPicker(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surfa
 				}
 			})
 		}
+		if level, ok := pr["level"].(map[string]any); ok {
+			a.tspPickerLevel(c, k, level, act)
+		}
 		if actions, _ := pr["actions"].([]any); len(actions) > 0 {
-			// Tern's order: the others at the start, then the end's,
-			// the primary action last.
 			var start, end, primary []any
 			for _, ac := range actions {
 				m, _ := ac.(map[string]any)
 				switch {
+				case m["head"] == true:
+					continue
 				case m["primary"] == true:
 					primary = append(primary, ac)
 				case m["end"] == true:
@@ -158,76 +198,116 @@ func (a *App) tspPicker(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surfa
 					start = append(start, ac)
 				}
 			}
-			end = append(end, primary...)
-			bar := ui.Row(c.Key("bar")).Gap(6).AlignItems(ui.Center).FillWidth().Padding(10, 18).BorderWidth(1, 0, 0, 0).BorderColor(k.panelBorder)
-			bar.Children(func() {
-				a.tspActions(c.Key("start"), k, p, sf, n, start)
-				ui.Box(c).Grow(1)
-				a.tspActions(c.Key("end"), k, p, sf, n, end)
-			})
+			if len(start)+len(end)+len(primary) > 0 {
+				bar := ui.Row(c.Key("bar")).Gap(6).Wrap().AlignItems(ui.Center).FillWidth().Shrink(0).
+					Padding(9, 16).BorderWidth(1, 0, 0, 0).BorderColor(k.panelBorder)
+				bar.Children(func() {
+					a.tspActions(c.Key("start"), k, p, sf, n, start)
+					ui.Box(c).Grow(1)
+					a.tspActions(c.Key("end"), k, p, sf, n, end)
+					a.tspActions(c.Key("primary"), k, p, sf, n, primary)
+				})
+			}
 		}
 	})
+	if v.fit.bar.W > 0 {
+		v.scopeBar(c, scopes)
+	}
+	if r := v.fit.aside; r.W > 0 {
+		card := ui.Scroll(c.Key("aside-" + n.ID)).Absolute().Left(r.X).Top(r.Y).Width(r.W).Height(r.H).Font(a.tspLook().font)
+		v.preview(c, floatingPanel(c, k, card, true).Clip())
+		if card.Pressed() {
+			a.surfacePressed(t, p)
+		}
+	}
 	if sheet.Pressed() {
 		a.surfacePressed(t, p)
 	}
-	// Escape with the focus in the sheet (a control of it) is the
-	// program's, as with the focus in the terminal: it closes the sheet.
-	if sheet.Shortcut(0, ui.KeyEscape) {
+	if v.confirm == nil && sheet.Shortcut(0, ui.KeyEscape) && !a.tspConfirmKey(p, 0, ui.KeyEscape) {
 		a.surfacePressed(t, p)
 		p.term.SendKey(0, ui.KeyEscape, "")
 	}
 }
 
-// tspPickerHead draws a picker's head: icon, title and subtitle, the
-// count of rows, over a hairline; and the search field under it.
-func (a *App) tspPickerHead(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) {
-	pr := n.Props
-	head := ui.Row(c.Key("head")).Gap(10).AlignItems(ui.Center).FillWidth().Shrink(0).Padding(14, 18).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder)
-	head.Children(func() {
-		if icon, _ := pr["icon"].(string); icon != "" {
-			a.tspIcon(c, k, icon).TextColor(k.text)
-		}
-		if title, _ := pr["title"].(string); title != "" {
-			ui.Text(c, title).FontSize(a.tspText(15)).Bold().TextColor(k.text).Shrink(0)
-		}
-		if sub := pr["subtitle"]; sub != nil {
-			a.tspRich(c, k, sub, 12, false).TextColor(k.textMuted).SingleLine().Shrink(1)
-		}
-		ui.Box(c).Grow(1)
-		order := tspPickerOrder(pr)
-		shown := 0
-		for _, o := range order {
-			if _, ok := o.(string); ok {
-				shown++
-			}
-		}
-		noun, _ := pr["noun"].(string)
-		if total, ok := pr["total"].(float64); ok && int(total) != shown {
-			ui.Text(c, fmt.Sprintf("%d of %d %s", shown, int(total), noun)).FontSize(a.tspText(11)).TextColor(k.textMuted)
-		} else if shown > 0 {
-			ui.Text(c, strings.TrimSpace(fmt.Sprintf("%d %s", shown, noun))).FontSize(a.tspText(11)).TextColor(k.textMuted)
-		}
-	})
-	if q, ok := pr["query"]; ok && q != nil {
-		query, _ := q.(string)
-		props := map[string]any{"text": query}
-		if cur, ok := pr["cursor"]; ok {
-			props["cursor"] = cur
-		}
-		if ph, _ := pr["placeholder"].(string); ph != "" {
-			props["placeholder"] = ph
-		}
-		field := &rex.TSPNode{ID: n.ID + "#query", Kind: "input", Props: props}
-		row := ui.Row(c.Key("query")).Gap(6).AlignItems(ui.Center).FillWidth().Shrink(0).Padding(8, 18).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder)
-		row.Children(func() {
-			ui.Icon(c, icon("search")).Size(13, 13).TextColor(k.textMuted)
-			a.tspField(c, c.Key("query-field"), k, t, p, sf, field, false).AutoFocus()
-		})
+func (v *pickerView) preview(c *ui.Context, pane ui.Element) {
+	if v.confirm != nil {
+		pane.Disabled(true).DimDisabled(false)
 	}
+	pane.Children(func() {
+		ui.Column(c).Gap(v.a.tspGap(9)).FillWidth().Padding(15, 16).Children(func() {
+			for _, ch := range v.n.Children {
+				el := v.a.tspNode(c, v.k, v.t, v.p, v.sf, ch)
+				if v.fit.aside.W > 0 && ch.Kind == "chart" && ch.Props["kind"] == "scatter" {
+					// Fill the detached card below its title. Other previews
+					// leave room for the model's details under the chart.
+					el.Height(max(160, v.fit.aside.H-30-v.a.tspText(24)-v.a.tspGap(9)))
+				}
+			}
+		})
+	})
 }
 
-// tspPickerOrder is what a picker shows, in order: item ids and group
-// headers; its items in their order when it says none.
+func (v *pickerView) caret(r ui.Rect, id string) ui.Rect {
+	f := v.p.fields[tspViewKey{v.sf.ID, v.sf.Image, id}]
+	if f == nil {
+		return r
+	}
+	font := ui.Font{Family: v.a.tspLook().font, Size: v.a.tspMsg(14)}
+	pos := ui.ShapeText(f.text, font, r.W).Caret(runesToUTF16(f.text, f.caretRunes))
+	pos.X += r.X
+	pos.Y += r.Y
+	return pos
+}
+
+// Medium sheets hug short lists. The list scrolls in the space left by
+// the actual header and footer, including a wrapped action bar.
+func (v *pickerView) height() float32 {
+	pr := v.n.Props
+	if pr["size"] != "md" {
+		return 760
+	}
+	rowH, groupH := float32(35), float32(29)
+	if v.snug {
+		rowH, groupH = 30, 26
+	}
+	if pr["layout"] == "cards" {
+		rowH += 18
+	}
+	h := float32(12) + float32(max(v.data.count, 1))*rowH + float32(len(v.data.order)-v.data.count)*groupH
+	if v.search != "bar" && v.search != "none" {
+		if v.search == "list" {
+			h += 38
+		} else {
+			h += 50
+		}
+	}
+	if (pr["preview"] == "below" || pr["preview"] == "side") && len(v.n.Children) > 0 {
+		h += 190
+	}
+	if v.confirm != nil {
+		// Leave room for a wrapped question and the buttons on a narrow row.
+		return h + 64
+	}
+	if pr["level"] != nil {
+		h += 44
+	}
+	for _, key := range []string{"tabs", "strip"} {
+		if pr[key] != nil {
+			h += 44
+		}
+	}
+	actions, _ := pr["actions"].([]any)
+	for _, raw := range actions {
+		ac, _ := raw.(map[string]any)
+		if ac["head"] != true {
+			h += 50
+			break
+		}
+	}
+	return h
+}
+
+// tspPickerOrder is the program's order, or the catalogue's if omitted.
 func tspPickerOrder(pr map[string]any) []any {
 	if order, ok := pr["order"].([]any); ok {
 		return order
@@ -244,124 +324,159 @@ func tspPickerOrder(pr map[string]any) []any {
 	return out
 }
 
-// tspPickerList draws a picker's rows: group headers, then rows with
-// their lead, label (hits marked), detail, badges and chips, and their
-// facts by column; the selected row highlighted and kept in view.
-func (a *App) tspPickerList(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode, send func(map[string]any), act func(string, string)) {
+// Index the catalogue once per revision. In particular, a running level
+// animation does not rebuild an index of every model each frame.
+type pickerData struct {
+	node     *rex.TSPNode
+	rev      uint64
+	items    map[string]map[string]any
+	order    []any
+	current  map[string]bool
+	count    int
+	selected string
+	indexAt  int
+	list     ui.ListState
+}
+
+func (d *pickerData) update(n *rex.TSPNode) {
+	if d.node == n && d.rev == n.Rev {
+		return
+	}
 	pr := n.Props
-	items := map[string]map[string]any{}
+	d.node, d.rev = n, n.Rev
 	all, _ := pr["items"].([]any)
-	for _, it := range all {
-		if m, _ := it.(map[string]any); m != nil {
-			if id, _ := m["id"].(string); id != "" {
-				items[id] = m
-			}
+	if d.items == nil {
+		d.items = make(map[string]map[string]any, len(all))
+		d.current = make(map[string]bool)
+	} else {
+		clear(d.items)
+		clear(d.current)
+	}
+	for _, raw := range all {
+		it, _ := raw.(map[string]any)
+		if id, _ := it["id"].(string); id != "" {
+			d.items[id] = it
 		}
 	}
-	order := tspPickerOrder(pr)
+	cur, _ := pr["current"].([]any)
+	for _, raw := range cur {
+		if id, ok := raw.(string); ok {
+			d.current[id] = true
+		}
+	}
+	d.order = tspPickerOrder(pr)
+	d.count = 0
 	selected, _ := pr["selected"].(string)
-	current := map[string]bool{}
-	if cur, _ := pr["current"].([]any); cur != nil {
-		for _, v := range cur {
-			if s, ok := v.(string); ok {
-				current[s] = true
+	d.list.FollowEnd = pr["flow"] == "up"
+	for i, raw := range d.order {
+		if id, ok := raw.(string); ok {
+			d.count++
+			if id == selected && (selected != d.selected || d.index(i) != d.indexAt) {
+				d.indexAt = d.index(i)
+				d.list.ScrollIntoView(d.indexAt)
 			}
 		}
 	}
-	hits, _ := pr["hits"].(map[string]any)
-	columns, _ := pr["columns"].([]any)
+	d.selected = selected
+}
+
+func (d *pickerData) index(i int) int {
+	if d.list.FollowEnd {
+		return len(d.order) - 1 - i
+	}
+	return i
+}
+
+func (v *pickerView) list(c *ui.Context) {
+	pr, a, k, d := v.n.Props, v.a, v.k, v.data
+	if cf := v.confirm; cf != nil {
+		if cf.stale {
+			v.confirmRow(c.Key(cf))
+			return
+		}
+		if !cf.revealed {
+			d.list.ScrollIntoView(d.indexAt)
+			cf.revealed = true
+		}
+		first, last := d.list.Visible()
+		cf.visible = first <= d.indexAt && d.indexAt <= last
+	}
 	layout, _ := pr["layout"].(string)
-	state, _ := pr["state"].(string)
-	// Column heads over the facts, when the columns have them.
-	headed := false
-	for _, col := range columns {
-		if m, _ := col.(map[string]any); m["head"] != nil {
-			headed = true
+	hits, _ := pr["hits"].(map[string]any)
+	switch pr["state"] {
+	case "loading":
+		ui.Row(c).Padding(6, 14).Gap(6).AlignItems(ui.Center).Children(func() {
+			activityDot(c, k.busy, 8)
+			ui.Text(c, "Loading…").FontSize(a.tspText(12)).TextColor(k.textMuted)
+		})
+	case "error":
+		a.tspRich(c, k, pr["message"], 12, false).TextColor(k.attention).Padding(6, 14)
+	}
+	if d.count == 0 {
+		if pr["state"] != "loading" {
+			empty := pr["empty"]
+			if empty == nil {
+				empty = "No matches"
+			}
+			a.tspRich(c, k, empty, 13, false).TextColor(k.textMuted).Padding(10, 16)
+		}
+		return
+	}
+	_, grouped := d.order[0].(map[string]any)
+	if !grouped && !v.snug {
+		for _, col := range v.columns {
+			if col.head != "" {
+				v.group(c, nil, true)
+				break
+			}
 		}
 	}
-	if headed {
-		hr := ui.Row(c.Key("heads")).Gap(8).FillWidth().Padding(0, 6)
-		hr.Children(func() {
-			ui.Box(c).Grow(1)
-			for i, col := range columns {
-				col, _ := col.(map[string]any)
-				head, _ := col["head"].(string)
-				minCh, _ := col["min"].(float64)
-				ui.Text(c.Key(fmt.Sprintf("h%d", i)), head).FontSize(a.tspText(10)).TextColor(k.textMuted).MinWidth(float32(max(minCh, 4)) * 7).TextAlign(ui.End).Shrink(0)
+	list := ui.List(c.Key("list"), &d.list, len(d.order)).FillWidth().Grow(1).MinHeight(0).Padding(5, 10)
+	list.Rows(func(r ui.ListRow) {
+		i := d.index(r.Index)
+		item := d.order[i]
+		if g, ok := item.(map[string]any); ok {
+			v.group(r.Context, g, i == 0 && !v.snug)
+			return
+		}
+		id, _ := item.(string)
+		if cf := v.confirm; cf != nil && id == cf.target {
+			v.confirmRow(r.Context.Key(cf))
+			return
+		}
+		it := d.items[id]
+		if it == nil {
+			return
+		}
+		itemHits, _ := hits[id].([]any)
+		if itemHits == nil {
+			itemHits, _ = it["hits"].([]any)
+		}
+		row := v.row(r.Context.Key(id), it, layout, itemHits, id == d.selected, d.current[id])
+		if v.confirm != nil {
+			row.Disabled(true)
+			return
+		}
+		if count := row.Clicks(); count > 0 && (it["disabled"] == nil || it["disabled"] == false) {
+			ev := "select"
+			if count > 1 || id == d.selected {
+				ev = "activate"
 			}
-		})
-	}
-	list := ui.Scroll(c.Key("list")).FillWidth().Grow(1).MinHeight(60)
-	list.Children(func() {
-		col := ui.Column(c).Gap(1).FillWidth()
-		col.Children(func() {
-			switch state {
-			case "loading":
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					activityDot(c, k.busy, 8)
-					ui.Text(c, "Loading…").FontSize(a.tspText(12)).TextColor(k.textMuted)
-				})
-			case "error":
-				a.tspRich(c, k, pr["message"], 12, false).TextColor(k.attention)
-			}
-			rows := 0
-			for i, o := range order {
-				if g, ok := o.(map[string]any); ok {
-					h := ui.Row(c.Key(fmt.Sprintf("g%d", i))).Gap(6).Padding(6, 6, 2, 6).AlignItems(ui.Baseline)
-					h.Children(func() {
-						a.tspRich(c, k, g["label"], 11, true).TextColor(k.textMuted)
-						if count, ok := g["count"].(float64); ok {
-							ui.Text(c, fmt.Sprint(int(count))).FontSize(a.tspText(11)).TextColor(k.textMuted)
-						}
-					})
-					continue
-				}
-				id, _ := o.(string)
-				it := items[id]
-				if it == nil {
-					continue
-				}
-				rows++
-				var itemHits []any
-				if hits != nil {
-					itemHits, _ = hits[id].([]any)
-				}
-				if h, ok := it["hits"].([]any); ok && itemHits == nil {
-					itemHits = h
-				}
-				row := a.tspPickerRow(c.Key("r-"+id), k, it, layout, columns, itemHits, id == selected, current[id])
-				if clicks := row.Clicks(); clicks > 0 {
-					if disabled := it["disabled"]; disabled == nil || disabled == false {
-						ev := "select"
-						if clicks > 1 || id == selected {
-							ev = "activate"
-						}
-						a.surfacePressed(t, p)
-						send(map[string]any{"ev": ev, "item": id})
-					}
-				}
-			}
-			if rows == 0 && state != "loading" {
-				empty := pr["empty"]
-				if empty == nil {
-					empty = "Nothing here"
-				}
-				a.tspRich(c, k, empty, 12, false).TextColor(k.textMuted).Padding(8, 6)
-			}
-		})
+			v.send(map[string]any{"ev": ev, "item": id})
+		}
 	})
 }
 
-// tspPickerRow draws one row of a picker.
-func (a *App) tspPickerRow(c *ui.Context, k *colors, it map[string]any, layout string, columns []any, hits []any, selected, current bool) ui.Element {
+func (v *pickerView) row(c *ui.Context, it map[string]any, layout string, hits []any, selected, current bool) ui.Element {
+	a, k := v.a, v.k
 	depth, _ := it["depth"].(float64)
-	row := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Padding(3, 6, 3, 6+float32(depth)*14).Radius(5).Unselectable()
-	if selected {
-		row.Background(k.hover)
+	height := float32(35)
+	if v.snug {
+		height = 30
 	}
-	// Into view as it is selected, not every frame after, which would
-	// keep the wheel from scrolling the list away from it.
-	tspReveal(row, selected)
+	row := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().MinHeight(height).
+		Padding(4, 10, 4, 12+float32(depth)*14).Radius(8).Unselectable()
+	choiceHighlight(c, k, row, selected)
 	if d := it["disabled"]; d != nil && d != false {
 		row.Opacity(0.5)
 		if why, ok := d.(string); ok {
@@ -372,47 +487,30 @@ func (a *App) tspPickerRow(c *ui.Context, k *colors, it map[string]any, layout s
 	}
 	row.Children(func() {
 		if open, ok := it["open"].(bool); ok {
-			glyph := "▸"
-			if open {
-				glyph = "▾"
+			chevron := ui.Icon(c, icon("chevron-down")).Size(12, 12).TextColor(k.textMuted).Shrink(0)
+			if !open {
+				chevron.Rotate(-90)
 			}
-			ui.Text(c, glyph).FontSize(a.tspText(11)).TextColor(k.textMuted)
 		}
-		switch {
-		case it["dot"] != nil:
-			tone, _ := it["dot"].(string)
-			color := k.textMuted
-			switch tone {
-			case "success", "accent", "info":
-				color = k.busy
-			case "warning", "error":
-				color = k.attention
-			}
-			ui.Box(c).Width(8).Height(8).Radius(4).Background(color).Shrink(0)
-		case it["icon"] != nil:
-			name, _ := it["icon"].(string)
-			a.tspIcon(c, k, name)
-		case it["mark"] != nil:
-			m, _ := it["mark"].(map[string]any)
-			text, _ := m["text"].(string)
-			initials := strings.ToUpper(text)
-			if r := []rune(initials); len(r) > 2 {
-				initials = string(r[:2])
-			}
-			ui.Text(c, initials).FontSize(a.tspText(10)).Bold().TextColor(k.text).Width(20).Height(20).Radius(10).Background(k.busy.Alpha(0.35)).TextAlign(ui.Center).Shrink(0)
+		if layout == "timeline" {
+			v.timeline(c, it)
+		} else {
+			v.lead(c, it, 18)
 		}
 		text := ui.Column(c).Gap(1).Grow(1).MinWidth(0)
 		text.Children(func() {
-			// Cut at its edge, as Tern's: chips past the room do not run
-			// over the columns after it.
-			line := ui.Row(c).Gap(6).AlignItems(ui.Baseline).MinWidth(0).Clip()
+			// Let surplus chips wrap outside the visible line rather
+			// than cutting a role name in half beside the fact columns.
+			line := ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(0).Clip().Wrap().MaxHeight(a.tspText(22))
 			line.Children(func() {
 				mono, _ := it["mono"].(bool)
 				// The name keeps its width and the description takes what is
 				// left, as Tern's .pk-label and .pk-detail.
-				a.tspPickerLabel(c, k, it["label"], mono, hits).SingleLine().Shrink(0).MaxWidthPercent(100)
-				if current {
-					ui.Text(c, "●").FontSize(a.tspText(10)).TextColor(k.busy)
+				label := a.tspPickerLabel(c, k, it["label"], mono, hits).SingleLine().Ellipsis("…").Shrink(0).MaxWidthPercent(100)
+				if tone, _ := it["tone"].(string); tone != "" {
+					if col, ok := a.spanColor(k, tone); ok {
+						label.TextColor(col)
+					}
 				}
 				if d := it["detail"]; d != nil && layout != "cards" {
 					a.tspRich(c, k, d, 12, false).TextColor(k.textMuted).SingleLine().Grow(1).Basis(0).MinWidth(0)
@@ -425,7 +523,7 @@ func (a *App) tspPickerRow(c *ui.Context, k *colors, it map[string]any, layout s
 						on, _ := ch["on"].(bool)
 						// An outlined pill, its dot in the chip's tone, on
 						// one line, as Tern's.
-						chip := ui.Row(c.Key(fmt.Sprintf("rc%d", i))).Gap(4).AlignItems(ui.Center).Padding(1, 7).Radius(10).Border(1, k.panelBorder).Shrink(0)
+						chip := ui.Row(c.Key(fmt.Sprintf("rc%d", i))).Gap(4).AlignItems(ui.Center).Padding(1, 5).Radius(10).Border(1, k.panelBorder).Shrink(0)
 						chip.Children(func() {
 							if dot, _ := ch["dot"].(string); dot != "" {
 								col := k.textMuted
@@ -447,12 +545,9 @@ func (a *App) tspPickerRow(c *ui.Context, k *colors, it map[string]any, layout s
 			}
 		})
 		facts, _ := it["facts"].(map[string]any)
-		for i, col := range columns {
-			col, _ := col.(map[string]any)
-			id, _ := col["id"].(string)
-			format, _ := col["format"].(string)
-			minCh, _ := col["min"].(float64)
-			cell := ui.Box(c.Key(fmt.Sprintf("f%d", i))).MinWidth(float32(max(minCh, 4)) * 7).AlignItems(ui.End).Shrink(0)
+		for _, col := range v.columns {
+			id, format := col.id, col.format
+			cell := ui.Box(c.Key("fact-" + id)).Width(col.width).AlignItems(ui.End).Shrink(0).Clip()
 			cell.Children(func() {
 				v := facts[id]
 				switch v := v.(type) {
@@ -473,35 +568,43 @@ func (a *App) tspPickerRow(c *ui.Context, k *colors, it map[string]any, layout s
 					ui.Text(c, s).FontSize(a.tspText(11)).TextColor(k.textMuted)
 				case nil:
 				default:
-					t := a.tspRich(c, k, v, 11, false)
+					t := a.tspRich(c, k, v, 12, false).SingleLine()
 					if format != "text" {
 						t.TextColor(k.textMuted)
 					}
 				}
 			})
 		}
+		if len(v.data.current) > 0 {
+			tick := ui.Box(c).Size(12, 12).Shrink(0)
+			if current {
+				tick.Children(func() { ui.Icon(c, icon("check")).Size(12, 12).TextColor(k.busy) })
+			}
+		}
 	})
 	return row
 }
 
-// tspPickerLabel draws a row's label with its search hits marked (UTF-16
-// ranges); a mono label has its prefix up to the last / dim and its
-// tail strong.
+// Use the sheet font for picker names. For an identifier the path up to
+// the last slash is secondary. Search hits are UTF-16 ranges.
 func (a *App) tspPickerLabel(c *ui.Context, k *colors, v any, mono bool, hits []any) ui.Element {
 	s, ok := v.(string)
 	if !ok {
 		return a.tspRich(c, k, v, 13, false)
 	}
-	font := ""
-	if mono {
-		font = a.tspLook().mono
-	}
 	cut := 0
 	if mono {
-		if i := strings.LastIndex(s, "/"); i >= 0 {
-			cut = utf16Len(s[:i+1])
-		}
+		cut = strings.LastIndexByte(s, '/') + 1
 	}
+	size := a.tspText(13.5)
+	if len(hits) == 0 {
+		if cut == 0 {
+			return ui.Text(c, s).FontSize(size).TextColor(k.text)
+		}
+		return ui.RichText(c, ui.Span{Text: s[:cut], Color: k.textMuted, Size: size},
+			ui.Span{Text: s[cut:], Color: k.text, Size: size})
+	}
+	cut = utf16Len(s[:cut])
 	marked := make([]bool, utf16Len(s))
 	for _, h := range hits {
 		r, _ := h.([]any)
@@ -527,11 +630,9 @@ func (a *App) tspPickerLabel(c *ui.Context, k *colors, v any, mono bool, hits []
 			}
 		}
 		m, dim := style(start)
-		sp := ui.Span{Text: string(utf16.Decode(units[start:i])), Size: a.tspText(13), Font: font, Color: k.text}
+		sp := ui.Span{Text: string(utf16.Decode(units[start:i])), Size: size, Color: k.text}
 		if dim {
 			sp.Color = k.textMuted
-		} else if mono {
-			sp.Weight = 600
 		}
 		if m {
 			sp.Background, sp.Color = k.busy.Alpha(0.3), k.text
@@ -545,65 +646,7 @@ func (a *App) tspPickerLabel(c *ui.Context, k *colors, v any, mono bool, hits []
 	return ui.RichText(c, spans...)
 }
 
-// tspPickerScopes draws a picker's scope column as MyGo's sidebar: the
-// entries under their group heads, each with its icon and count, the
-// active one chosen; choosing one sends scope.
-func (a *App) tspPickerScopes(c *ui.Context, k *colors, p *Pane, n *rex.TSPNode, scopes []any, act func(string, string)) {
-	active, _ := n.Props["scope"].(string)
-	chosen := active
-	item := func(sc map[string]any) {
-		id, _ := sc["id"].(string)
-		name, _ := sc["icon"].(string)
-		it := ui.SidebarItem(c.Key("sc-"+id), id, tspIconSVG(name), tspPlain(sc["label"], fmt.Sprint(sc["label"])))
-		if count, ok := sc["count"].(float64); ok {
-			it.Children(func() { ui.Badge(c, fmt.Sprint(int(count))) })
-		}
-	}
-	bar := ui.Sidebar(c.Key("scopes"), &chosen, func() {
-		for i := 0; i < len(scopes); {
-			sc, _ := scopes[i].(map[string]any)
-			group, _ := sc["group"].(string)
-			if group == "" {
-				item(sc)
-				i++
-				continue
-			}
-			// A group's entries, in a section that keeps open or shut.
-			j := i
-			for j < len(scopes) {
-				m, _ := scopes[j].(map[string]any)
-				if g, _ := m["group"].(string); g != group {
-					break
-				}
-				j++
-			}
-			open, members := p.tspScopeOpen(n.ID+"/"+group), scopes[i:j]
-			ui.SidebarSection(c.Key("sg-"+group), group, open, func() {
-				for _, m := range members {
-					m, _ := m.(map[string]any)
-					item(m)
-				}
-			})
-			i = j
-		}
-	}).Width(200).BorderWidth(0, 1, 0, 0).BorderColor(k.panelBorder)
-	if bar.Changed() && chosen != active {
-		act("scope", chosen)
-	}
-}
-
-// tspPickerPreview draws the selected row's preview under the list.
-func (a *App) tspPickerPreview(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surface, n *rex.TSPNode) {
-	pv := ui.Column(c.Key("preview")).Gap(6).FillWidth().Padding(8, 2, 0, 2)
-	pv.Children(func() {
-		ui.Box(c).Height(1).FillWidth().Background(k.panelBorder)
-		for _, ch := range n.Children {
-			a.tspNode(c, k, t, p, sf, ch)
-		}
-	})
-}
-
-// compactNum writes a number short: 272K, 1M, 1.5M, 42, 0.5.
+// compactNum keeps numeric facts short in a picker's columns.
 func compactNum(v float64) string {
 	trim := func(f float64, unit string) string {
 		s := strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%.1f", f), "0"), ".")

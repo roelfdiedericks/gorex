@@ -62,6 +62,8 @@ type trayState struct {
 	// that the row brought into sight.
 	open      bool
 	sel, seen string
+	// The dot disappears on opening. Give its card the keys once.
+	focusCard bool
 	// scroll is how far the row of cards is scrolled, done how far a
 	// peek's finished list is.
 	scroll, done ui.ScrollState
@@ -103,7 +105,7 @@ func (s *trayState) rowLow() float32 {
 
 // fold shows a tray opened from its dots as its dots again.
 func (s *trayState) fold() {
-	s.open, s.sel, s.seen = false, "", ""
+	s.open, s.focusCard, s.sel, s.seen = false, false, "", ""
 }
 
 // trayEscape takes an Escape in the pane for the tray, as Tern does,
@@ -331,9 +333,12 @@ func (a *App) tspTray(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 		st.fold()
 		a.changed()
 	}
-	tray.HandleInput(func(ev ui.InputEvent) bool {
-		return ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape && ev.Mods == 0 && a.trayEscape(p, sf)
-	})
+	// The card or a peek control, not the enclosing tray, has focus.
+	if (st.open || st.peek != "") && tray.Shortcut(0, ui.KeyEscape) {
+		if a.trayEscape(p, sf) && !st.open && peekRef == "" {
+			a.focusReq = p
+		}
+	}
 	tray.Children(func() {
 		// The peek grows from nothing and shrinks back, as Tern's, over
 		// trayPeekMove; the last one stays drawn while it shrinks.
@@ -505,10 +510,11 @@ func (a *App) trayStrip(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.Surfa
 			for i, card := range cards {
 				rule := i > 0 && !lit[i] && !lit[i-1]
 				el := a.trayCard(c, k, t, p, sf, card, peekRef, viewing, rule, chosen[i], cardW)
-				if takeFocus && i == 0 {
+				if takeFocus && i == 0 || st.focusCard && chosen[i] {
 					el.Focus()
 				}
 			}
+			st.focusCard = false
 		})
 		fade := func(name string, left bool) {
 			from, to := face, face.Alpha(0)
@@ -624,7 +630,7 @@ func (a *App) trayDots(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *r
 		if sf.Closed {
 			return
 		}
-		st.open, st.sel = true, ref
+		st.open, st.focusCard, st.sel = true, true, ref
 		a.changed()
 	}
 	if h := p.dockH[sf.Image]; h > 0 {
@@ -722,8 +728,8 @@ func trayDoneCards(cards []*rex.TSPNode) int {
 // trayHover draws card above its dot, pip, as the pointer is over it.
 func (a *App) trayHover(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, card *rex.TSPNode, pip ui.Element) {
 	ui.Overlay(c, func() {
-		box := ui.Column(c.Key("tray-hover-"+card.ID)).Width(trayCardW+80).Gap(2).Padding(9, 12, 8, 12).Radius(10).
-			Background(k.panel).Border(1, k.panelBorder).Shadow(0, 6, 18, -4, k.shadow).
+		box := floatingPanel(c, k, ui.Column(c.Key("tray-hover-"+card.ID)), true).
+			Width(trayCardW+80).Gap(2).Padding(9, 12, 8, 12).
 			AttachTo(pip, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0, 0, 8, 0).PassThrough()
 		box.Children(func() {
 			a.tspHead = true
@@ -972,6 +978,16 @@ func (a *App) trayText(el ui.Element, k *colors, role string) bool {
 	return true
 }
 
+// trayPulse shares one phase between the tray and the job lines.
+func (a *App) trayPulse(c *ui.Context, sf *rex.Surface, col ui.Color) ui.Color {
+	if sf.Closed || !a.tspMotion() || c.Preferences().ReduceMotion {
+		return col
+	}
+	phase := float64(c.Now().UnixMilli()%2400) / 2400
+	c.After(60 * time.Millisecond)
+	return col.Alpha(float32(0.55 + 0.45*math.Cos(phase*2*math.Pi)))
+}
+
 // trayDot draws a status dot of the tray: the color of its tone, or the
 // busy color while what it stands for runs, breathing then; on the card
 // the composer views, with an eye after it.
@@ -990,11 +1006,8 @@ func (a *App) trayDot(c *ui.Context, key *ui.Context, k *colors, p *Pane, sf *re
 	if a.trayRunning {
 		col = k.busy
 	}
-	if pulse && !sf.Closed {
-		// Breathing once in two and a half seconds, redrawn as it does.
-		phase := float64(time.Now().UnixMilli()%2400) / 2400
-		col = col.Alpha(float32(0.55 + 0.45*math.Cos(phase*2*math.Pi)))
-		c.After(60 * time.Millisecond)
+	if pulse {
+		col = a.trayPulse(c, sf, col)
 	}
 	if !a.trayEye {
 		return ui.Box(key).Size(7, 7).Radius(3.5).Background(col).Shrink(0)

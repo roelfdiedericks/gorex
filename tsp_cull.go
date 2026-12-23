@@ -54,6 +54,9 @@ type tspSizedNode struct {
 	node, pnode   *rex.TSPNode
 	rev, prev     uint64
 	drawn, pdrawn uint64
+	width, pwidth float32
+	style, pstyle int
+	ready, pready bool
 	// mnode at mrev was measured off below the surface's box, h tall, in
 	// a pane w wide with the style gen.
 	mnode  *rex.TSPNode
@@ -73,7 +76,7 @@ type tspSizedNode struct {
 // before (left) and the program took the rows the content needs (synced),
 // at the latest tspSettleFrames frames after the change (at).
 type tspSettle struct {
-	w      float32
+	w, h   float32
 	gen    int
 	on     bool
 	at     uint64
@@ -81,27 +84,17 @@ type tspSettle struct {
 	synced bool
 }
 
-// settling updates and reports whether the inline surface sf settles in
-// this frame.
-func (a *App) settling(p *Pane, sf *rex.Surface) *tspSettle {
-	if p.tspSettles == nil {
-		p.tspSettles = map[uint32]*tspSettle{}
-	}
-	s := p.tspSettles[sf.Image]
-	if s == nil {
-		s = &tspSettle{}
-		p.tspSettles[sf.Image] = s
-	}
+// settling tracks a width/style change across frames.
+func (a *App) settling(p *Pane, s *tspSettle) {
 	if w := p.hostBounds.W; w > 0 {
-		if s.w != 0 && (w != s.w || a.tspGen != s.gen) {
+		if s.w != 0 && (w != s.w || p.hostBounds.H != s.h || a.tspGen != s.gen) {
 			s.on, s.at, s.synced = true, a.drawn, false
 		}
-		s.w, s.gen = w, a.tspGen
+		s.w, s.h, s.gen = w, p.hostBounds.H, a.tspGen
 	}
 	if s.on && a.drawn > s.at+2 && (s.left == 0 && s.synced || a.drawn > s.at+tspSettleFrames) {
 		s.on = false
 	}
-	return s
 }
 
 // tspCulling is how the inline surface being drawn culls its lists: its
@@ -121,6 +114,8 @@ type tspCulling struct {
 	settle, stable    bool
 	pick              map[*rex.TSPNode]bool
 	stale             int
+	pages             int // completed code pages remeasured this frame
+	pending           int // asynchronous children without final geometry
 }
 
 // startCulling sets how the inline surface sf culls its lists: origin is
@@ -162,8 +157,8 @@ func (a *App) startCulling(p *Pane, sf *rex.Surface, s *tspSettle, origin float3
 	for id := range a.tspReveal {
 		keep(id)
 	}
-	if a.tspFocus != "" {
-		keep(a.tspFocus)
+	if f := p.tspFocus; f.node != nil && f.key.sf == sf.ID && f.key.image == sf.Image {
+		keep(f.key.node)
 	}
 	for id := range p.tspAnchorWant {
 		keep(id)
@@ -174,15 +169,35 @@ func (a *App) startCulling(p *Pane, sf *rex.Surface, s *tspSettle, origin float3
 // to measure again, and forgets now and then what was measured of nodes
 // no frame drew of late.
 func (a *App) endCulling(p *Pane, s *tspSettle) {
-	if a.tspCull.on {
-		s.left = a.tspCull.stale
-		if s.on && s.left > 0 && a.tspCull.stable {
-			a.services.Invalidate()
-		}
+	s.left = a.tspCull.stale
+	if a.tspCull.on && (s.left > 0 || s.on && !a.tspCull.stable) {
+		a.services.Invalidate()
 	}
 	a.tspCull = tspCulling{}
 	if a.drawn%256 != 0 {
 		return
+	}
+	// The patch buffers and styled code are much larger than a
+	// measurement. Retire them on the same schedule, not the user's folds.
+	for key, v := range p.tspDiffs {
+		if v.seen+256 < a.drawn {
+			delete(p.tspDiffs, key)
+		}
+	}
+	for key, v := range p.tspCodes {
+		if v.seen+256 < a.drawn {
+			delete(p.tspCodes, key)
+		}
+	}
+	for key, v := range p.tspOutputs {
+		if v.seen+256 < a.drawn {
+			delete(p.tspOutputs, key)
+		}
+	}
+	for key, v := range p.tspShells {
+		if v.seen+256 < a.drawn {
+			delete(p.tspShells, key)
+		}
 	}
 	for key, e := range p.tspSized {
 		if e.seen+256 < a.drawn {
@@ -295,7 +310,7 @@ func (a *App) tspCulledItems(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.
 	// measures the node from where that box was in the last frame, as a
 	// node drawn is: what changes height above it moves it.
 	space := func(e *tspSizedNode, ch *rex.TSPNode) {
-		if b := ui.Box(c.Key("cull-" + ch.ID)).Height(e.h).FillWidth().Bounds(); b.H > 0 {
+		if b := ui.Box(c.Key("cull-" + ch.ID)).Height(e.h).Shrink(0).FillWidth().LayoutBounds(); b.H > 0 {
 			e.off = b.Y - cu.origin
 		}
 	}
@@ -320,9 +335,12 @@ func (a *App) tspCulledItems(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.
 		}
 		if e.drawn != a.drawn {
 			e.pnode, e.prev, e.pdrawn = e.node, e.rev, e.drawn
-			e.node, e.rev, e.drawn = ch, it.rev, a.drawn
+			e.pwidth, e.pstyle, e.pready = e.width, e.style, e.ready
 		}
+		e.node, e.rev, e.drawn, e.width, e.style = ch, it.rev, a.drawn, cu.w, a.tspGen
+		before := cu.pending
 		el := a.tspItem(c, k, t, p, sf, it)
+		e.ready = before == cu.pending
 		if !el.Valid() {
 			// Nothing drawn (hidden, blank, or drawn elsewhere, as an
 			// overlay): nothing to stand in for.
@@ -330,9 +348,13 @@ func (a *App) tspCulledItems(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.
 			continue
 		}
 		e.focus = el.FocusWithin()
-		// Its bounds are the last frame's, which drew it as it is.
-		if b := el.Bounds(); b.H > 0 && e.pdrawn+1 == a.drawn && e.pnode == ch && e.prev == it.rev {
-			e.mnode, e.mrev, e.off, e.h, e.w, e.gen = ch, it.rev, b.Y-cu.origin, b.H, cu.w, a.tspGen
+		// Never certify an old measurement with the new width or
+		// style, or substitute a loading card for a finished picture.
+		if !e.ready || !e.pready {
+			e.mnode = nil
+		} else if b := el.LayoutBounds(); b.H > 0 && e.pdrawn+1 == a.drawn && e.pnode == ch && e.prev == it.rev {
+			e.mnode, e.mrev, e.off, e.h = ch, it.rev, b.Y-cu.origin, b.H
+			e.w, e.gen = e.pwidth, e.pstyle
 		}
 	}
 }

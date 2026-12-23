@@ -165,6 +165,7 @@ func (a *App) tspMermaidBlock(c *ui.Context, k *colors, p *Pane, b *markdown.Cod
 	}
 	m := a.tspMermaidFor(b.Code())
 	if m.pic == nil && m.err == "" {
+		a.tspCull.pending++
 		markdown.DefaultCodeBlock(c, b)
 		return
 	}

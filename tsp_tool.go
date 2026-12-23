@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"strings"
@@ -47,10 +48,6 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 		if hot && collapsible {
 			h.Background(k.text.Alpha(0.03))
 		}
-		// The file the card names (its href), its name a link to it.
-		href, _ := n.Props["href"].(string)
-		file := tspFileHref(href)
-		opened := false
 		if collapsible {
 			h.Unselectable()
 		}
@@ -75,26 +72,16 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 			}
 			if running && a.tspMotion() && !sf.Closed {
 				// Breathing: from whole to 0.45 and back in 1.6s.
-				phase := float64(time.Now().UnixMilli()%1600) / 1600
+				phase := float64(c.Now().UnixMilli()%1600) / 1600
 				ie.Opacity(float32(0.725 + 0.275*math.Cos(2*math.Pi*phase)))
-				c.After(60 * time.Millisecond)
+				if r := ie.Bounds(); r.Y+r.H > p.hostBounds.Y && r.Y < p.hostBounds.Y+p.hostBounds.H {
+					c.After(60 * time.Millisecond)
+				}
 			}
 			a.tspRich(c, k, n.Props["title"], 13, false).FontWeight(500).Shrink(0)
 			if target := n.Props["target"]; target != nil {
-				kind, _ := n.Props["targetKind"].(string)
-				if file != "" {
-					// The file's name, a link to it: in the links' color,
-					// underlined while the pointer is on it, as a
-					// message's links are.
-					link := ui.Row(c.Key("target")).Shrink(1).MinWidth(0)
-					hover := link.Hovered()
-					link.Children(func() {
-						a.tspToolTarget(c, k, target, kind, true, hover).Shrink(1).MinWidth(0)
-					})
-					// At the lines the call read or wrote (line_marks.go).
-					opened = a.fileLink(link, p, file, func() *lineMarks { return toolLineMarks(n, file) })
-				} else {
-					a.tspToolTarget(c, k, target, kind, false, false).Shrink(1).MinWidth(0)
+				if _, linked := a.tspFileTarget(c.Key("target"), k, p, n, false); !linked {
+					a.tspToolTarget(c, k, target, workStr(n, "targetKind"), false, false).Shrink(1).MinWidth(0)
 				}
 			}
 			badges, _ := n.Props["badges"].([]any)
@@ -104,7 +91,12 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 			ui.Box(c.Key("room")).Grow(1)
 			if meta, _ := n.Props["meta"].([]any); len(meta) > 0 {
 				for i, m := range meta {
-					a.tspRich(c.Key(fmt.Sprintf("meta%d", i)), k, m, 11.5, false).Font(a.tspLook().mono).TextColor(k.textFaint).Shrink(0)
+					text := a.tspRich(c.Key(fmt.Sprintf("meta%d", i)), k, m, 11.5, false).Font(a.tspLook().mono).TextColor(k.textFaint).Shrink(0)
+					if s, ok := m.(string); ok && name == "edit" && strings.HasPrefix(s, "→ ") {
+						if path := tspToolPath(s[len("→ "):]); path != "" {
+							a.tspFileText(text, k, p, path, nil)
+						}
+					}
 				}
 			}
 			a.tspChips(c, k, badges)
@@ -192,10 +184,7 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 				}
 			}
 		})
-		if !opened {
-			// A click on the file's name opened it, not the fold.
-			a.tspFoldHead(h, p, sf, n, collapsed)
-		}
+		a.tspFoldHead(h, p, sf, n, collapsed)
 		// The model's intent: the working row shows it while the call
 		// runs, the head's tooltip after, as omp asks.
 		if intent != "" && status != "running" {
@@ -211,15 +200,23 @@ func (a *App) tspTool(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pane
 		beading := running && !nested
 		drawBody := func() {
 			a.tspFlat++
-			outer, outerBeading := a.tspToolName, a.tspBeading
-			a.tspToolName, a.tspBeading = name, beading
+			outer, outerBeading := a.tspToolBody, a.tspBeading
+			a.tspToolBody, a.tspBeading = n, beading
+			open, fold := a.tspToolOpen, a.tspToolFold
+			if collapsible {
+				a.tspToolOpen, a.tspToolFold = !collapsed, nil
+				if collapsed {
+					a.tspToolFold = n
+				}
+			}
 			if beading {
 				a.tspBeads = a.tspBeads[:0]
 			}
 			for _, ch := range body {
 				a.tspNode(c, k, t, p, sf, ch)
 			}
-			a.tspToolName, a.tspBeading = outer, outerBeading
+			a.tspToolBody, a.tspBeading = outer, outerBeading
+			a.tspToolOpen, a.tspToolFold = open, fold
 			a.tspFlat--
 			if beading {
 				a.tspRunLine(c, k, sf, flat, bodyEl)
@@ -370,12 +367,15 @@ func (a *App) tspRunLine(c *ui.Context, k *colors, sf *rex.Surface, flat bool, b
 	ui.Box(c.Key("run-line")).Absolute().Left(x-1).Top(0).Bottom(end).Width(2).Radius(1).Background(k.live).
 		Shadow(0, 0, 10, 0, k.live.Alpha(0.55))
 	if a.tspMotion() && !sf.Closed {
-		if t := float32(time.Now().UnixMilli()%2000) / 2000; t < 0.7 {
-			d := 7 + 12*t/0.7
-			ui.Box(c.Key("run-ring")).Absolute().Left(x-d/2).Bottom(end-d/2).Size(d, d).Radius(d/2).
-				Background(k.live.Alpha(0.55 * (1 - t/0.7)))
-		}
-		c.After(60 * time.Millisecond)
+		live := k.live
+		ui.Box(c.Key("run-ring")).Absolute().Left(x-10).Bottom(end-10).Size(20, 20).PassThrough().
+			Draw(func(pt *ui.Painter, r ui.Rect) {
+				if t := float32(time.Now().UnixMilli()%2000) / 2000; t < 0.7 {
+					d := 7 + 12*t/0.7
+					pt.Fill(ui.Rect{X: r.X + (20-d)/2, Y: r.Y + (20-d)/2, W: d, H: d}, live.Alpha(0.55*(1-t/0.7)), d/2)
+				}
+				pt.After(60 * time.Millisecond)
+			})
 	}
 	ui.Box(c.Key("run-dot")).Absolute().Left(x-3.5).Bottom(end-3.5).Size(7, 7).Radius(3.5).Background(k.live)
 	if len(a.tspBeads) == 0 {
@@ -507,7 +507,7 @@ func (a *App) tspActions(c *ui.Context, k *colors, p *Pane, sf *rex.Surface, n *
 			// The keys stay the program's, not the button's.
 			a.focusReq = p
 			a.changed()
-			a.tspSend(p, map[string]any{"ev": "action", "sf": sf.ID, "id": n.ID, "act": id})
+			a.tspDispatch(p, sf, n, map[string]any{"ev": "action", "act": id})
 		}
 	}
 }
@@ -544,13 +544,7 @@ func (a *App) liveMS(c *ui.Context, p *Pane, sf *rex.Surface, id string, age flo
 		}
 		p.elapsed[key] = st
 	}
-	if !a.elapsedDue {
-		a.elapsedDue = true
-		time.AfterFunc(time.Second, func() {
-			a.elapsedDue = false
-			c.Invalidate()
-		})
-	}
+	c.After(time.Second)
 	return age + float64(time.Since(st.at)/time.Millisecond)
 }
 
@@ -564,4 +558,259 @@ func (p *Pane) sweepTimers() {
 			delete(p.elapsed, key)
 		}
 	}
+}
+
+type tspViewKey struct {
+	sf    string
+	image uint32
+	node  string
+}
+
+func (p *Pane) tspMore(sf *rex.Surface, n *rex.TSPNode) bool {
+	return p.codeMore[tspViewKey{sf.ID, sf.Image, n.ID}] == n
+}
+
+func (a *App) toggleTSPMore(c *ui.Context, p *Pane, sf *rex.Surface, n *rex.TSPNode) {
+	if fold := a.tspToolFold; fold != nil && n.Kind == "code" {
+		if p.folds == nil {
+			p.folds = make(map[string]bool)
+		}
+		p.folds[fmt.Sprintf("%d/%s", sf.Image, fold.ID)] = false
+		a.tspDispatch(p, sf, fold, map[string]any{"ev": "toggle", "collapsed": false})
+	} else {
+		key := tspViewKey{sf.ID, sf.Image, n.ID}
+		if p.codeMore[key] == n {
+			delete(p.codeMore, key)
+		} else {
+			if p.codeMore == nil {
+				p.codeMore = make(map[tspViewKey]*rex.TSPNode)
+			}
+			p.codeMore[key] = n
+		}
+	}
+	a.tspResized(p, sf, n.ID)
+	c.Invalidate()
+}
+
+func (p *Pane) tspLive(key tspViewKey, n *rex.TSPNode) bool {
+	if p.closed || p.stream == nil || p.mirror.Node(key.sf, key.image, key.node) != n {
+		return false
+	}
+	for i := range p.surfaces {
+		sf := &p.surfaces[i]
+		if sf.ID == key.sf && sf.Image == key.image {
+			return !sf.Closed && !sf.NoListen
+		}
+	}
+	return false
+}
+
+func (p *Pane) sweepTSPViews() {
+	for image, v := range p.tspViews {
+		if v.root == nil || p.mirror.Node(v.id, image, v.root.ID) != v.root {
+			delete(p.tspViews, image)
+			delete(p.dockH, image)
+			delete(p.keptFrames, image)
+		}
+	}
+	for key, v := range p.tspShells {
+		if p.mirror.Node(key.sf, key.image, key.node) != v.node {
+			delete(p.tspShells, key)
+		}
+	}
+	for key, v := range p.tspOutputs {
+		if p.mirror.Node(key.sf, key.image, key.node) != v.node {
+			delete(p.tspOutputs, key)
+		}
+	}
+	if f := p.tspFocus; f.node != nil && !p.tspLive(f.key, f.node) {
+		p.tspFocus = tspFieldFocus{}
+	}
+	p.tspTapeModal = p.frontTape()
+	for key, v := range p.tspTapes {
+		if !p.tspLive(key, v.node) {
+			delete(p.tspTapes, key)
+		}
+	}
+	p.sweepTSPConfirms()
+	p.sweepTSPPaste()
+	for key, f := range p.fields {
+		owner := key
+		owner.node = f.node.ID // a synthetic #query belongs to its picker
+		if !p.tspLive(owner, f.node) {
+			delete(p.fields, key)
+		}
+	}
+	for image, s := range p.workScans {
+		if p.mirror.Node(s.surface, image, s.main.ID) != s.main {
+			delete(p.workScans, image)
+		}
+	}
+	for key, n := range p.codeMore {
+		if p.mirror.Node(key.sf, key.image, key.node) != n {
+			delete(p.codeMore, key)
+		}
+	}
+	for key, v := range p.tspCodes {
+		if p.mirror.Node(key.sf, key.image, key.node) != v.node {
+			delete(p.tspCodes, key)
+		}
+	}
+	for key, v := range p.tspDiffs {
+		if p.mirror.Node(key.sf, key.image, key.node) != v.node {
+			delete(p.tspDiffs, key)
+		}
+	}
+	for key, d := range p.tspDocs {
+		if !p.tspLive(key, d.node) {
+			d.stopEdit()
+			d.stopNotes()
+			delete(p.tspDocs, key)
+		}
+	}
+	for key, v := range p.tspJSONViews {
+		if p.mirror.Node(key.sf, key.image, key.node) != v.node {
+			delete(p.tspJSONViews, key)
+		}
+	}
+	for key, v := range p.tspMenus {
+		if !p.tspLive(key, v.node) {
+			delete(p.tspMenus, key)
+		}
+	}
+	for key, v := range p.tspReviews {
+		if !p.tspLive(key, v.node) {
+			delete(p.tspReviews, key)
+		}
+	}
+}
+
+// A batch belongs to a node instance, not just its wire ID. Only the
+// call itself leaves the UI thread. Check the target between events too.
+type tspBatch struct {
+	key     tspViewKey
+	node    *rex.TSPNode
+	stream  *rex.Stream
+	events  []map[string]any
+	review  *tspReview
+	confirm *tspConfirm
+}
+
+type tspOutbox struct {
+	send     func(any) error
+	queue    []tspBatch
+	draining bool
+}
+
+func (a *App) tspDispatch(p *Pane, sf *rex.Surface, n *rex.TSPNode, events ...map[string]any) {
+	if len(events) == 0 || sf.Closed || sf.NoListen {
+		return
+	}
+	b := tspBatch{key: tspViewKey{sf.ID, sf.Image, n.ID}, node: n, stream: p.stream}
+	if n.Kind == "picker" {
+		b.confirm = p.tspConfirms[b.key]
+	}
+	if r := a.tspReview; r != nil && n != r.cancel && (n.Kind == "button" || n.Kind == "menu") {
+		b.review = r
+	}
+	out := &p.tspOut
+	if out.draining {
+		b.events = events
+		p.tspUndelivered(b)
+		return
+	}
+	b.events = make([]map[string]any, len(events))
+	for i, ev := range events {
+		m := maps.Clone(ev)
+		m["sf"], m["id"] = sf.ID, n.ID
+		b.events[i] = m
+	}
+	// The head is in flight. Only replace an adjacent, still unsent
+	// whole-document change, never an edit across a mode or action event.
+	if size := len(out.queue); size > 1 && n.Kind == "doc" && len(events) == 1 && events[0]["ev"] == "change" {
+		last := &out.queue[size-1]
+		if last.node == n && last.key == b.key && last.stream == b.stream && len(last.events) == 1 && last.events[0]["ev"] == "change" {
+			if d := p.tspDocs[b.key]; d != nil && d.node == n {
+				text, _ := last.events[0]["text"].(string)
+				d.unsent(text)
+			}
+			*last = b
+			return
+		}
+	}
+	if len(out.queue) >= 64 {
+		// The first call still owns the lane until its completion.
+		out.draining = true
+		p.tspUndelivered(b)
+		a.tspDeliveryFailed(p, "Too many pending events")
+		return
+	}
+	out.queue = append(out.queue, b)
+	if len(out.queue) == 1 {
+		a.tspDeliver(p)
+	}
+}
+
+func (p *Pane) tspUndelivered(b tspBatch) {
+	p.tspFieldFailed(b)
+	if d := p.tspDocs[b.key]; d != nil && d.node == b.node {
+		for _, ev := range b.events {
+			switch ev["ev"] {
+			case "editing", "change":
+				d.deliveryFailed()
+			case "comment", "uncomment":
+				d.notesFailed()
+			}
+		}
+	}
+}
+
+func (a *App) tspDeliveryFailed(p *Pane, why string) {
+	for _, b := range p.tspOut.queue {
+		p.tspUndelivered(b)
+	}
+	p.tspOut.queue = nil
+	a.toast(ui.Toast{Title: "The program did not get the event", Description: why, Type: "error"})
+}
+
+func (a *App) tspDeliver(p *Pane) {
+	out := &p.tspOut
+	if len(out.queue) == 0 {
+		return
+	}
+	b := out.queue[0]
+	if b.stream != p.stream || !p.tspLive(b.key, b.node) || b.node.Kind == "picker" && !p.tspConfirmAllowed(b) {
+		a.tspDeliveryFailed(p, "The target is no longer available")
+		return
+	}
+	if r := b.review; r != nil && b.events[0]["ev"] == "action" && (r.locked() ||
+		p.mirror.Node(b.key.sf, b.key.image, r.node.ID) != r.node) {
+		a.tspDeliveryFailed(p, "The plan changed. Review it again.")
+		return
+	}
+	win, send := a.win, out.send
+	go func() {
+		err := send(b.events[0])
+		done := func() {
+			if out.draining {
+				out.draining = false
+				return
+			}
+			if err != nil {
+				a.tspDeliveryFailed(p, err.Error())
+				return
+			}
+			out.queue[0].events = b.events[1:]
+			if len(b.events) == 1 {
+				out.queue[0] = tspBatch{}
+				out.queue = out.queue[1:]
+			}
+			a.tspDeliver(p)
+		}
+		if win != nil {
+			win.Update(done)
+		} else {
+			a.post(done)
+		}
+	}()
 }

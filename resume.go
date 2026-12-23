@@ -125,21 +125,23 @@ func (a *App) resumeDialog(c *ui.Context, k *colors) {
 		return
 	}
 	open := true
-	dialog(c, k, &open, 520, 0, func(box ui.Element) {
-		box.Padding(18, 20).Gap(12)
-		title, what := "Resume the program?", "This program asked to be started again where it was:"
-		if len(a.resumeOffers) > 1 {
-			title, what = fmt.Sprintf("Resume %d programs?", len(a.resumeOffers)), "These programs asked to be started again where they were:"
-		}
-		ui.Text(c, title).FontSize(14).FontWeight(700).TextColor(k.text)
-		ui.Text(c, "The session server on "+a.hostName()+" restarted. "+what).FontSize(12.5).TextColor(k.text).LineHeight(1.45)
-		ui.Column(c).Gap(8).Children(func() {
+	title := "Resume the program?"
+	if len(a.resumeOffers) > 1 {
+		title = fmt.Sprintf("Resume %d programs?", len(a.resumeOffers))
+	}
+	head := dialogHeading{"play", title, c.Theme().Accent}
+	formDialog(c, k, &open, 540, head, func() {
+		dialogText(c, k, "The session server on "+a.hostName()+" restarted. Resume runs the following in the original panes.")
+		prefsCard(c, k).Children(func() {
 			for i, o := range a.resumeOffers {
-				ui.Column(c.Key("offer-" + strconv.Itoa(i))).Gap(2).Children(func() {
+				if i > 0 {
+					prefsRule(c, k)
+				}
+				ui.Column(c.Key("offer-" + strconv.Itoa(i))).Padding(11, 14).Gap(4).Children(func() {
 					// Whole, wrapped: what runs is all of it.
-					ui.Text(c, displayCommand(o.cmd)).Font(termFont.Family).FontSize(12).TextColor(k.text).LineHeight(1.35)
+					ui.Text(c, displayCommand(o.cmd)).Font(termFont.Family).FontSize(13).TextColor(k.text).LineHeight(1.4).Selectable()
 					if o.cmd.Dir != "" {
-						ui.Text(c, "in "+o.cmd.Dir).FontSize(11.5).TextColor(k.textMuted).SingleLine().Ellipsis("…")
+						dialogText(c, k, "in "+o.cmd.Dir).FontSize(12).Selectable()
 					}
 				})
 			}
@@ -155,16 +157,15 @@ func (a *App) resumeDialog(c *ui.Context, k *colors) {
 			seen = append(seen, name)
 			ui.Checkbox(c.Key("always-"+name), &o.always, "Always resume "+name+" without asking")
 		}
-		dialogButtons(c, func() {
-			if textButton(c, k, "Not Now").Clicked() {
-				a.resumeOffers = nil
-			}
-			if textButton(c, k, "Resume").Clicked() {
-				offers := a.resumeOffers
-				a.resumeOffers = nil
-				a.later(c, func() { a.resumeAll(offers) })
-			}
-		})
+	}, func() {
+		if ui.Button(c, "Not Now").Clicked() {
+			a.resumeOffers = nil
+		}
+		if ui.PrimaryButton(c, "Resume").Clicked() {
+			offers := a.resumeOffers
+			a.resumeOffers = nil
+			a.later(c, func() { a.resumeAll(offers) })
+		}
 	})
 	if !open {
 		// Escape, or a click beside the dialog.

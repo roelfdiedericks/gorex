@@ -114,17 +114,26 @@ func (a *App) pinRoot(p *Pane, root string) {
 	}
 }
 
+// panelRow finds a path in the visible tree. A refresh can move the
+// chosen file to another row while its popup is open.
+func (b *browserState) panelRow(path string) int {
+	if b.row >= 0 && b.row < b.tree.Rows() && samePath(b.tree.Item(b.row), path) {
+		return b.row
+	}
+	for i := range b.tree.Rows() {
+		if samePath(b.tree.Item(i), path) {
+			return i
+		}
+	}
+	return -1
+}
+
 // panelClick acts on a click on a file panel's row: it chooses the row,
 // shows a file in the popup and opens or closes a folder, as Tern's.
 // The row takes the click from the list, so it chooses the row itself.
 func (a *App) panelClick(t *Tab, p *Pane, item string) {
 	b := p.files
-	for i := range b.tree.Rows() {
-		if b.tree.Item(i) == item {
-			b.row = i
-			break
-		}
-	}
+	b.row = b.panelRow(item)
 	t.setFocus(p)
 	if !b.isDir[item] {
 		a.peekFromPanel(t, item)
@@ -142,7 +151,41 @@ func (a *App) panelClick(t *Tab, p *Pane, item string) {
 // the tab's focused terminal.
 func (a *App) peekFromPanel(t *Tab, path string) {
 	if over := t.treeFocus(); over != nil {
-		a.openPeek(over, path)
+		a.openPanelPeek(over, t.Browser.files, path)
+	}
+}
+
+func (a *App) openPanelPeek(over *Pane, b *browserState, path string) bool {
+	e := a.openPeek(over, path)
+	if e == nil {
+		return false
+	}
+	a.peek.panel = b
+	e.keys = false // drawPeek gives the popup the initial focus
+	return true
+}
+
+// stepPeek follows the panel's visible order, past folders but not into
+// closed ones. Leave the selection alone if the user cancels the switch.
+func (a *App) stepPeek(pk *filePeek, step int) {
+	if a.peek != pk {
+		return
+	}
+	b := pk.panel
+	row := b.panelRow(pk.view.path)
+	if row < 0 {
+		return
+	}
+	for i := row + step; i >= 0 && i < b.tree.Rows(); i += step {
+		path := b.tree.Item(i)
+		if b.isDir[path] {
+			continue
+		}
+		if a.openPanelPeek(pk.over, b, path) {
+			b.row = i
+			b.tree.List.ScrollIntoView(i)
+		}
+		return
 	}
 }
 
