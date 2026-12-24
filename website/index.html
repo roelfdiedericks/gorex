@@ -74,7 +74,7 @@
 <main>
   <div class="brand">
     <img src="icon.png" alt=""><h1>GoRex</h1>
-    <a class="release" href="#whats-new">v0.2.0</a>
+    <a class="release" href="#whats-new">v0.2.1</a>
   </div>
   <p class="tagline">A terminal with tabs and split panes that keep running when you quit. Come back to your shells and <a href="https://omp.sh">omp</a> sessions right where you left them, on your computer or over ssh.</p>
 
@@ -89,26 +89,18 @@
   </div>
 
   <section id="whats-new">
-    <h2>What's new in 0.2.0</h2>
+    <h2>What's new in 0.2.1</h2>
     <div class="highlights">
       <div>
-        <h3>Read while omp writes</h3>
-        <p>Scroll back to check an earlier answer. Your place stays put while code, edits and command output stream in below. Scroll to the bottom to follow along again.</p>
+        <h3>Read without the Android keyboard popping up</h3>
+        <p>Scroll through an omp session while tools run. Tap the composer to type, then press Back to hide the keyboard. It stays closed as omp updates the screen.</p>
       </div>
       <div>
-        <h3>Review a plan before you approve it</h3>
-        <p>Jump to a heading, select a passage to comment on it or double-click to edit. GoRex waits for omp to receive your changes before enabling approval.</p>
-      </div>
-      <div>
-        <h3>Go from a diff to the file</h3>
-        <p>Compare changes side by side. Click a name in a multi-file edit to open that file at the change, or jump from a search result to the matching line.</p>
-      </div>
-      <div>
-        <h3>Follow several agents at once</h3>
-        <p>Use Work Tape to see what ran in parallel. Zoom in on a step, open an agent's thread or switch between earlier logs and live output in Jobs.</p>
+        <h3>Keep your place in a long diff</h3>
+        <p>Resize a session or open the keyboard while reading earlier output. The transcript stays on the lines you're reading instead of going blank or jumping to the end.</p>
       </div>
     </div>
-    <a href="https://github.com/roelfdiedericks/gorex/releases/tag/v0.2.0">Full release notes and upgrade guidance</a>
+    <a href="https://github.com/roelfdiedericks/gorex/releases/tag/v0.2.1">Full release notes and upgrade guidance</a>
   </section>
 
   <img class="shot" src="screenshot.png" width="928" height="658" style="height:auto" alt="GoRex running omp, with the settings sheet open next to the transcript">
@@ -169,7 +161,7 @@
     android: {
       html: `<a class="button" href="download/GoRex-arm64.apk">Download for Android</a>
         <div class="steps">
-          <p>A preview, version <code class="version">0.2.0</code>, for phones with a 64-bit ARM processor and Android 8 or
+          <p>A preview, version <code class="version">0.2.1</code>, for phones with a 64-bit ARM processor and Android 8 or
           later. On a phone, GoRex connects to your servers over ssh: your sessions run there. It does not run shells on the phone.</p>
           <p>Android installs apps from outside Google Play only when you allow it:</p>
           <ol>
@@ -183,7 +175,7 @@
           GoRex makes a key for the phone, which you add to <code>~/.ssh/authorized_keys</code> on your servers (Settings ›
           Keys), or you can import a key you already have. When you first connect, it asks to show notifications: its
           notification keeps your connections open while you use other apps.</p>
-          <p>SHA-256: <code>358230aa7fb3abfcf853ca601aae85713450953dfb9c642be9f8c1647afa8f29</code></p>
+          <p>SHA-256: <code>84f42d0ba8ea628a743dce9029d946342cb38cf24e14d15250876d873e7509c4</code></p>
         </div>`
     }
   };

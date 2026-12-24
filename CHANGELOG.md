@@ -4,6 +4,19 @@ Each release's version is its heading in this file. The `version` in
 `mygo.json` must match the top heading. Otherwise `make website` refuses
 to build. It also refuses to build a version that is already published.
 
+## 0.2.1
+
+- On Android, scrolling through an omp session no longer opens the
+  keyboard. Tap the composer to type and press Back to hide the
+  keyboard. It stays closed when omp brings the composer back or
+  makes it editable again, and your draft stays in place.
+- Resizing a session while reading earlier output could leave the
+  transcript blank or jump to the latest line. GoRex now keeps your
+  place, including when you open or dismiss the keyboard in a long diff.
+
+The Android preview is a separate download at https://gorex.goclaw.org.
+Install it over the previous preview to keep your hosts, settings and keys.
+
 ## 0.2.0
 
 - Scroll back while omp writes a long file, edits code or runs a
