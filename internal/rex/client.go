@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -480,6 +481,9 @@ type Stream struct {
 	// left is what is left to read of the frame being read, by the
 	// terminal's reading goroutine alone.
 	left int
+	// Odd from the size message until the reader has consumed the
+	// entire replacement frame. Only Read advances it.
+	resizeFrame atomic.Uint64
 
 	// OnData, when set, is called with the size of the frames read, from
 	// the reading goroutine.
@@ -620,9 +624,21 @@ func (s *Stream) wait() (net.Conn, *bufio.Reader, error) {
 	return s.conn, s.r, s.err
 }
 
+// ResizeFrame identifies the last complete grid and whether the terminal
+// is still replacing its scrollback and image placements after a resize.
+func (s *Stream) ResizeFrame() (generation uint64, loading bool) {
+	n := s.resizeFrame.Load()
+	return n / 2, n&1 != 0
+}
+
 // Read reads the frames, and gives OnSize the session's size where the
 // server tells it.
 func (s *Stream) Read(p []byte) (int, error) {
+	// The last chunk returned by Read has been fed to the terminal
+	// only when it comes back for more, not when left reaches zero.
+	if s.left == 0 && s.resizeFrame.Load()&1 != 0 {
+		s.resizeFrame.Add(1)
+	}
 	_, r, err := s.wait()
 	if err != nil {
 		return 0, err
@@ -645,6 +661,7 @@ func (s *Stream) Read(p []byte) (int, error) {
 				return 0, err
 			}
 			cols, rows := int(binary.BigEndian.Uint16(b[:2])), int(binary.BigEndian.Uint16(b[2:]))
+			s.resizeFrame.Or(1)
 			s.mu.Lock()
 			s.cols, s.rows = cols, rows
 			onSize := s.onSize

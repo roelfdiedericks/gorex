@@ -3,7 +3,9 @@
 package rex
 
 import (
+	"bufio"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +15,31 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 )
+
+// The terminal takes a large frame in chunks. A partially replaced
+// scrollback must not look like a new, scrollable viewport.
+func TestResizeFrame(t *testing.T) {
+	wire := "S\x00\x00\x00\x04\x00\x50\x00\x18F\x00\x00\x00\x06abcdefF\x00\x00\x00\x01g"
+	r, w := net.Pipe()
+	defer r.Close()
+	defer w.Close()
+	s := &Stream{conn: r, r: bufio.NewReader(strings.NewReader(wire))}
+	var buf [3]byte
+	for _, want := range []string{"abc", "def", "g"} {
+		n, err := s.Read(buf[:])
+		if err != nil || string(buf[:n]) != want {
+			t.Fatalf("reading %s: %q, %v", want, buf[:n], err)
+		}
+		gen, busy := s.ResizeFrame()
+		if want == "g" {
+			if busy || gen != 1 {
+				t.Fatalf("still replacing after the terminal consumed the last chunk: %d, %t", gen, busy)
+			}
+		} else if !busy || gen != 0 {
+			t.Fatalf("exposed incomplete grid after %s: %d, %t", want, gen, busy)
+		}
+	}
+}
 
 // TestFrames: a window's terminal, fed the server's frames, shows what the
 // session's program printed, and takes the size another window gives the

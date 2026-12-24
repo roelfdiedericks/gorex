@@ -50,6 +50,9 @@ type tspField struct {
 	failed      bool
 	press       *tspPress
 	input       *tspModeInput
+	// Android's editing session lasts only while this draft is
+	// continuously editable. The draft itself outlives its widget.
+	mount, editableAt uint64
 }
 
 // tspPress is an Enter waiting for the program to have the field's text,
@@ -240,6 +243,20 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 			send(map[string]any{"ev": "send", "text": f.text})
 		}
 	}
+	readonly := blocked || !live()
+	if touchKeys && composer {
+		// Back hides the IME without clearing widget focus. Reusing the
+		// same focus ID when the editor returns (even after a read-only
+		// interval) would reopen it without a tap. Keep the local text,
+		// pending edits and selection, but start a new input session.
+		if !readonly {
+			if f.editableAt+1 < a.frame {
+				f.mount, f.place = a.frame, true
+			}
+			f.editableAt = a.frame
+		}
+		key = key.Key(f.mount)
+	}
 	var el ui.Element
 	if area {
 		maxLines := 18
@@ -255,7 +272,6 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 	if composer {
 		size = a.tspMsg(14)
 	}
-	readonly := blocked || !live()
 	el.FillWidth().FontSize(size).TextColor(k.text).Placeholder(placeholder).ReadOnly(readonly)
 	padX, padY := float32(10), float32(6)
 	if composer {
@@ -274,7 +290,9 @@ func (a *App) tspField(c *ui.Context, key *ui.Context, k *colors, t *Tab, p *Pan
 	}
 	if p.tspFocus.node == owner && p.tspFocus.key == fieldKey {
 		p.tspFocus = tspFieldFocus{}
-		if t == nil || t.Focus == p && a.tab() == t {
+		// A program restoring its composer is not a request from the
+		// reader to open Android's keyboard. Consume the hint even then.
+		if !(touchKeys && composer) && (t == nil || t.Focus == p && a.tab() == t) {
 			el.Focus()
 		}
 	}

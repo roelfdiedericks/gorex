@@ -29,7 +29,7 @@ import (
 
 // surfaces draws the pane's surfaces over its terminal, in the box the
 // terminal's view fills.
-func (a *App) surfaces(c *ui.Context, k *colors, t *Tab, p *Pane) {
+func (a *App) surfaces(c *ui.Context, k *colors, t *Tab, p *Pane, host ui.Element) {
 	a.tspPane, a.tspLinkClicked = p, false
 	defer func() { a.tspPane = nil }()
 	a.takeHints(c, p)
@@ -49,7 +49,7 @@ func (a *App) surfaces(c *ui.Context, k *colors, t *Tab, p *Pane) {
 			a.screenSurface(c, k, t, p, sf)
 		case sf.Image != 0:
 			if placements == nil {
-				placements = p.term.AppPlacements()
+				placements = p.surfacePlacements(c, host)
 			}
 			// Its anchor (one cell) and its end marker (two): from the
 			// anchor, or when the scrollback dropped it, up from the end,
@@ -232,13 +232,7 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 	// from its end, as one cut, while what is far above the view keeps
 	// the heights measured before (tsp_cull.go).
 	settle := &v.settle
-	if settle.w > 0 && p.hostBounds.W > 0 && (p.hostBounds.W != settle.w || p.hostBounds.H != settle.h) {
-		v.reflow = v.reading
-	}
 	a.settling(p, settle)
-	if !settle.on {
-		v.reflow = false
-	}
 	if !docked {
 		settle.synced = true
 	}
@@ -268,6 +262,11 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 	}
 	paintedEnd := docked && p.term.AtBottom()
 	atEnd := paintedEnd && lines == 0 && !v.reflow
+	if docked && p.tspGrid.frozen {
+		// The placements are from before the restart. Use the reading
+		// state from that same paint, not the partially rebuilt grid.
+		atEnd = !v.reading
+	}
 	held := v.placed && docked && !atEnd
 	if !held {
 		v.correction = 0
@@ -346,7 +345,7 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 		// content that fits starts at the top. Held, it is placed by
 		// the node at the top of the view, or without one in view, at
 		// the top it had in the last frame.
-		end = ui.Box(c.Key("end")).Absolute().Left(8).Right(8)
+		end = ui.Column(c.Key("end")).Absolute().Left(8).Right(8)
 		// Its nodes are measured from its top, which is where its
 		// bottom is less its height: the box's top moves with the
 		// anchor and the rows the server gives, which leave the
@@ -383,17 +382,19 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 			// The unshrunk column still measures and draws past the end.
 			if a.tspHeld.found {
 				end.Top(v.top).HoldTop(a.tspHeld.at)
-			} else if room := bottom - marker - v.top; room > 0 {
-				end.Bottom(inset).MaxHeight(room)
 			} else {
-				end.Top(v.top)
+				// Inside a tall diff there is no individual line to hold.
+				// Resolve both edges in this layout: a height cap from the
+				// last frame would move the text by the keyboard's height.
+				// The unshrinkable content starts at the top on overflow;
+				// if it folds, the free space goes above it.
+				end.Top(v.top).Bottom(inset).Justify(ui.End)
 			}
 			// Only correct a resting, synchronized terminal, never an
 			// in-flight wheel glide, a pending echo or a user jump.
-			reset := v.reflow && paintedEnd && lines == 0
 			still := v.reading && !settle.on && settle.left == 0 && !paintedEnd && b.Y == marker && lines > 0 &&
 				sf.Spare > 0 && pl.Row+sf.Rows+sf.Dock+sf.Spare == lines+screenRows-1
-			if cell > 0 && (reset || still) {
+			if cell > 0 && !p.tspGrid.frozen && (v.reflow || still) {
 				prev := content.LayoutBounds()
 				if prev.H > 0 {
 					v.matchDistance(p, prev.Y+prev.H-bottom, cell, lines)
@@ -419,11 +420,10 @@ func (a *App) inlineSurface(c *ui.Context, k *colors, t *Tab, p *Pane, sf *rex.S
 	})
 	a.endCulling(p, settle)
 	if box.Pressed() {
-		// A press in the transcript, between its blocks, leaves the
-		// composer: the keys go to the terminal, and the page keys
-		// scroll (view.go).
+		// Desktop sends the keys to the terminal. On Android this may
+		// be the start of a swipe, not a request for text input.
 		a.surfacePressed(t, p)
-		p.termHeld = true
+		p.termHeld = !touchKeys
 	}
 	if dock := a.tspDock; dock != nil {
 		a.surfaceDock(c, k, t, p, sf, dock, pl.Rect.X)

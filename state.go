@@ -186,6 +186,7 @@ type Pane struct {
 	tspSized map[tspCullKey]*tspSizedNode
 	tspView  ui.Rect
 	tspViews map[uint32]*tspViewport
+	tspGrid  tspGrid
 	// tspOverlayScroll is how far each overlay, or pane of an overlay's
 	// sheet, scrolls, by node, which its scroller tracks and scroll ops
 	// move; tspOverlayH how tall it was laid out, for a page.
@@ -794,6 +795,7 @@ func (a *App) attach(p *Pane, cols, rows int) {
 	// session's.
 	stream := p.stream
 	p.tspViews = nil
+	p.tspGrid = tspGrid{}
 	p.tspOut.send = stream.TSPEvent
 	p.tspFocus = tspFieldFocus{}
 	p.sweepTSPPaste()

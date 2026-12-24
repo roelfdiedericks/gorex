@@ -5,10 +5,57 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"gorex/internal/rex"
 )
+
+// A server resize replaces the terminal's entire scrollback. A frame
+// can span many reads; in between, the anchor may be absent or thousands
+// of rows from its final position. Keep the last placements until the
+// terminal paints the complete replacement, so the dock's field stays
+// mounted and the reading line stays put.
+type tspGrid struct {
+	placements []terminal.AppPlacement
+	generation uint64
+	frozen     bool
+}
+
+func (p *Pane) surfacePlacements(c *ui.Context, host ui.Element) []terminal.AppPlacement {
+	g := &p.tspGrid
+	var generation uint64
+	var loading bool
+	if p.stream != nil {
+		generation, loading = p.stream.ResizeFrame()
+	}
+	g.frozen = loading || generation != g.generation
+	if !g.frozen {
+		g.placements = p.term.AppPlacements()
+		return g.placements
+	}
+	// AppPlacements describes the last paint, not this build. Even a
+	// resize received in one read needs a paint before we can use it.
+	stream, services := p.stream, c.Services()
+	host.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+		if p.stream != stream {
+			return
+		}
+		if !loading && g.generation != generation {
+			g.generation = generation
+			for _, v := range p.tspViews {
+				v.reflow = v.reading
+			}
+			services.Invalidate()
+		} else if loading {
+			// The last redraw can beat the reader returning for more.
+			if _, busy := stream.ResizeFrame(); !busy {
+				services.Invalidate()
+			}
+		}
+	})
+	return g.placements
+}
 
 // A terminal placement supplies the scroll displacement, not the size
 // or the position of the live transcript. The latter are in layout pixels.
@@ -56,7 +103,9 @@ func (p *Pane) tspNavigate() {
 // displacement has yet to paint. Rebase that marker without moving the
 // reading line. Once scrolling, use the actual (also fractional) movement.
 func (v *tspViewport) readingBox(atBottom bool, previous, current float32) float32 {
-	if atBottom {
+	// A resize can need more than one layout before the scroll we
+	// issued is painted. Keep its correction until the marker moves.
+	if v.reflow || atBottom && v.correction == 0 {
 		v.correction = 0
 		return current
 	}

@@ -97,12 +97,15 @@ func TestTSPViewportInlineStream(t *testing.T) {
 		sf := &rex.Surface{ID: "s", Image: 8, Rows: 101, Root: &rex.TSPNode{ID: "s", Kind: "col", Children: []*rex.TSPNode{main, dock}}}
 		p.mirror.Reset(&rex.SurfaceSet{Surfaces: []*rex.Surface{sf}})
 		pl := terminal.AppPlacement{Row: -80, Rows: 1, Rect: ui.Rect{Y: -1280, H: 16}}
+		height := p.hostBounds.H
 		tt := ui.NewTester(func(c *ui.Context) {
 			a.services = c.Services()
 			if !c.Now().Equal(a.drawnAt) {
 				a.drawnAt, a.drawn = c.Now(), a.drawn+1
 			}
-			ui.Box(c).Fill().Children(func() {
+			host := ui.Box(c).FillWidth().Height(height)
+			p.hostBounds = host.Bounds()
+			host.Children(func() {
 				a.inlineSurface(c, colorsOf(c), nil, p, sf, pl, false)
 			})
 		}, 650, 384)
@@ -170,6 +173,31 @@ func TestTSPViewportInlineStream(t *testing.T) {
 		place()
 		if got := step(); got != y-48 {
 			t.Fatalf("three rows down jumped from %g to %g", y, got)
+		}
+		// Gboard shrinks the pane; only later does the mirrored
+		// terminal reset to the bottom. It can take several reads.
+		for _, rows := range []int{16, 24} {
+			height = float32(rows * 16)
+			for range 6 {
+				step()
+			}
+			p.tspGrid.frozen = true
+			term.Resize(80, rows)
+			term.ScrollToBottom()
+			for range 3 {
+				if got := step(); got != y-48 {
+					t.Fatalf("partial resize moved the reading line: %g -> %g", y-48, got)
+				}
+			}
+			p.tspGrid.frozen = false
+			p.viewport(sf).reflow = true
+			for range 4 {
+				pl.Row = rows - 1 + term.LinesBelow() - sf.Rows - sf.Spare
+				pl.Rect.Y = float32(pl.Row * 16)
+				if got := step(); got != y-48 || term.LinesBelow() == 0 {
+					t.Fatalf("%d-row restart: line %g -> %g, %d rows below", rows, y-48, got, term.LinesBelow())
+				}
+			}
 		}
 		// Folding away the reading line must not leave a blank view.
 		code.Props["text"] = "int folded;"

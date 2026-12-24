@@ -130,6 +130,52 @@ func (v *tspFieldFixture) expect(t *testing.T, want string) {
 	}
 }
 
+// A touch reader can change panes and scroll a transcript without
+// typing into either the raw terminal or the draft.
+func TestTSPComposerTouchFocus(t *testing.T) {
+	v := tspTestField(t, "editor", map[string]any{"text": ""}, true)
+	a, p, sf := v.a, v.p, v.sf
+	tab := &Tab{Focus: p}
+	a.tabs = []*Tab{tab}
+	input := sf.Root
+	dock := &rex.TSPNode{ID: "dock", Kind: "col", Children: []*rex.TSPNode{input}}
+	sf.Root = &rex.TSPNode{ID: "root", Kind: "col", Children: []*rex.TSPNode{dock}}
+	v.events = tspTestEvents(a, p, sf)
+	var raw, field bool
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.frame++
+		a.services = c.Services()
+		host := ui.Column(c).Fill()
+		host.Children(func() {
+			tv := terminal.View(c, p.term).FillWidth().Height(100)
+			a.terminalFocus(tab, p, host, tv, true)
+			raw = tv.Focused()
+			field = a.tspField(c, c.Key("draft"), colorsOf(c), tab, p, sf, input, true).Focused()
+		})
+	}, 420, 180)
+	checkReading := func() {
+		t.Helper()
+		tt.Frame()
+		tt.Frame()
+		if raw || field {
+			t.Fatalf("reading activated a keyboard: terminal=%t composer=%t", raw, field)
+		}
+	}
+	checkReading()
+	tt.ClickAt(35, 108)
+	tt.Type("a")
+	if got := v.events(); len(got) != 1 || got[0]["ev"] != "edit" || got[0]["text"] != "a" {
+		t.Fatalf("touch missed the composer: %v", got)
+	}
+	a.surfacePressed(tab, p)
+	checkReading()
+	sf.Root = &rex.TSPNode{ID: "root", Kind: "col", Children: []*rex.TSPNode{dock}}
+	p.mirror.Reset(&rex.SurfaceSet{Surfaces: []*rex.Surface{sf}})
+	p.surfaces = p.mirror.List()
+	checkReading()
+	v.expect(t, "")
+}
+
 // A close and reopen between draws can leave the same number of surfaces
 // and the same field ID. The mirror can also lead the new terminal anchor.
 func TestTSPComposerReplacementFocus(t *testing.T) {
@@ -151,10 +197,11 @@ func TestTSPComposerReplacementFocus(t *testing.T) {
 	var other string
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.services = c.Services()
-		ui.Column(c).Fill().Children(func() {
+		host := ui.Column(c).Fill()
+		host.Children(func() {
 			ui.TextInput(c.Key("elsewhere"), &other).Label("Elsewhere").FillWidth().AutoFocus()
 			// This terminal has not received either placement yet.
-			a.surfaces(c, colorsOf(c), nil, p)
+			a.surfaces(c, colorsOf(c), nil, p, host)
 			for _, sf := range mounted {
 				a.tspField(c, c.Key(sf.Image), colorsOf(c), nil, p, sf, sf.Root, true)
 			}

@@ -558,45 +558,7 @@ func (a *App) paneCard(c *ui.Context, k *colors, t *Tab, p *Pane) ui.Element {
 			}
 			host.Children(func() {
 				tv := terminal.View(c, p.term).Fill()
-				// With a live dock, the program's composer has the keys
-				// the terminal would: the focus given to the terminal
-				// goes to it (tspDockLive), but after a press in the
-				// transcript (termHeld), which the terminal keeps until
-				// it loses the focus.
-				if p.termHeld && !tv.Focused() && a.focusReq != p {
-					p.termHeld = false
-				}
-				// While one of the program's sheets is open (its settings,
-				// its Background jobs), the keys are the program's (its
-				// search, arrows, Enter and Esc), not its composer's: the
-				// focus stays with the terminal, and leaves the composer if
-				// it had it.
-				sheet := p.tspSheetOpen()
-				dock := p.tspDockLive() && p.composerAt+1 >= a.frame && !p.termHeld && !sheet
-				if sheet && p.composerFocused && t.Focus == p && a.tab() == t {
-					p.composerFocused = false
-					tv.Focus()
-				}
-				if a.focusReq == p && a.tab() == t {
-					if dock {
-						p.composerFocus = true
-					} else {
-						tv.Focus()
-					}
-					a.focusReq = nil
-				}
-				if dock && tv.Focused() {
-					p.composerFocus = true
-				}
-				// The program ended with the keys in its composer, which is
-				// gone with its dock: they go back to the terminal, for the
-				// shell after it.
-				if p.composerFocused && p.composerAt+1 < a.frame && !p.tspDockLive() {
-					p.composerFocused = false
-					if t.Focus == p && a.tab() == t {
-						tv.Focus()
-					}
-				}
+				a.terminalFocus(t, p, host, tv, touchKeys)
 				if tv.Focused() && t.Focus != p {
 					t.setFocus(p)
 					a.changed()
@@ -614,27 +576,11 @@ func (a *App) paneCard(c *ui.Context, k *colors, t *Tab, p *Pane) ui.Element {
 					a.claimSize(p)
 				}
 				p.drawn = a.frame
-				// A close and open can arrive together, leaving the same
-				// count and wire ID but a different root. Give that program
-				// the keys until its field mounts; ordinary frames leave a
-				// user's click or selection alone.
-				var front *rex.TSPNode
-				for i := len(p.surfaces) - 1; i >= 0; i-- {
-					if !p.surfaces[i].Closed {
-						front = p.surfaces[i].Root
-						break
-					}
-				}
-				if front != p.frontSurface {
-					p.frontSurface, p.termHeld = front, false
-					if front != nil && t.Focus == p && a.tab() == t {
-						tv.Focus()
-					}
-				}
 				if len(p.surfaces) == 0 {
+					p.tspGrid = tspGrid{}
 					return
 				}
-				a.surfaces(c, k, t, p)
+				a.surfaces(c, k, t, p, host)
 			})
 			if p.tspTapeModal == nil && p.tspDockLive() {
 				// The page keys scroll the transcript wherever the focus
@@ -672,6 +618,74 @@ func (a *App) paneCard(c *ui.Context, k *colors, t *Tab, p *Pane) ui.Element {
 		a.focusReq = p
 	}
 	return card
+}
+
+// terminalFocus routes pane activation, not an explicit tap on a field.
+// Android shows its keyboard for both a terminal and a text area. Give a
+// transcript's page keys to the non-editable host there; the user opens
+// the keyboard by touching the field, including after dismissing it.
+func (a *App) terminalFocus(t *Tab, p *Pane, host, tv ui.Element, touch bool) {
+	var front *rex.TSPNode
+	for i := len(p.surfaces) - 1; i >= 0; i-- {
+		if !p.surfaces[i].Closed {
+			front = p.surfaces[i].Root
+			break
+		}
+	}
+	// Restoring a tab requests focus before the host has even told us
+	// whether it contains a shell or a transcript. The initial surface
+	// snapshot precedes the first complete terminal frame.
+	if touch && front == nil && a.focusReq == p && p.stream != nil {
+		if generation, _ := p.stream.ResizeFrame(); generation == 0 {
+			return
+		}
+	}
+	active := t.Focus == p && a.tab() == t
+	sheet := p.tspSheetOpen()
+	live := p.tspDockLive()
+	target := tv
+	if touch && !sheet && front != nil && (live || len(front.Children) == 0) {
+		target = host.TabStop(false).FocusRing(false)
+		tv.KeepFocus()
+		if tv.Focused() {
+			target.Focus()
+		}
+	}
+	if p.termHeld && !tv.Focused() && a.focusReq != p {
+		p.termHeld = false
+	}
+	// On desktop the dock inherits terminal focus except after a press
+	// between blocks. Sheets take their own keys through the terminal.
+	dock := !touch && live && p.composerAt+1 >= a.frame && !p.termHeld && !sheet
+	if sheet && p.composerFocused && active {
+		p.composerFocused = false
+		tv.Focus()
+	}
+	if a.focusReq == p && a.tab() == t {
+		if dock {
+			p.composerFocus = true
+		} else {
+			target.Focus()
+		}
+		a.focusReq = nil
+	}
+	if dock && tv.Focused() {
+		p.composerFocus = true
+	}
+	// When the composer goes away, return the keys to the shell.
+	if p.composerFocused && p.composerAt+1 < a.frame && !live {
+		p.composerFocused = false
+		if active && !touch {
+			tv.Focus()
+		}
+	}
+	// A close and open can arrive together with the same wire ID.
+	if front != p.frontSurface {
+		p.frontSurface, p.termHeld = front, false
+		if front != nil && active {
+			target.Focus()
+		}
+	}
 }
 
 // paneHeader draws a pane's program, title and directory, its activity,
