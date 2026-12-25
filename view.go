@@ -132,6 +132,7 @@ func (a *App) view(c *ui.Context) {
 	a.syncWatches()
 	a.settingsDialog(c, k)
 	a.hostDialog(c, k)
+	a.closeDialog(c, k)
 	a.restartDialog(c, k)
 	a.resumeDialog(c, k)
 	a.importDialog(c, k)
@@ -755,11 +756,7 @@ func (a *App) paneHeader(c *ui.Context, k *colors, t *Tab, p *Pane, focused, hov
 				a.toggleZoom()
 			}
 			if iconButton(c, k, "x", "Close Pane", 26, 17).Tooltip(tip("Close Pane", &cmdClosePane)).Clicked() {
-				a.later(c, func() {
-					if a.confirmClose([]*Pane{p}) {
-						a.closePane(p)
-					}
-				})
+				a.later(c, func() { a.requestClosePane(p) })
 			}
 		})
 	})

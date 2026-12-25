@@ -143,11 +143,7 @@ func (a *App) tabItem(c *ui.Context, k *colors, i int, t *Tab, width float32) {
 		if hovered && len(a.tabs) > 1 {
 			x := iconButton(c, k, "x", "Close Tab", 18, 12).Tooltip("Close Tab")
 			if x.Clicked() {
-				a.later(c, func() {
-					if a.confirmClose(t.panes()) {
-						a.closeTab(t)
-					}
-				})
+				a.later(c, func() { a.requestCloseTabs(t) })
 			}
 		} else if s, st := a.tabStatus(c, t); s != statusIdle && s != statusQuiet {
 			if e, ok := statusMark(c, k, s, st, 6); ok && s != statusRunning && s != statusWorking {
@@ -243,18 +239,13 @@ func (a *App) tabMenu(m *ui.Menu, t *Tab) {
 		a.newEditorTab("")
 	}
 	if m.Item("Close Tab").Chosen() {
-		a.laterService(func() {
-			if a.confirmClose(t.panes()) {
-				a.closeTab(t)
-			}
-		})
+		a.laterService(func() { a.requestCloseTabs(t) })
 	}
 	if m.Item("Close Other Tabs").Disabled(len(a.tabs) < 2).Chosen() {
 		a.laterService(func() {
-			for _, o := range slices.Clone(a.tabs) {
-				if o != t && a.confirmClose(o.panes()) {
-					a.closeTab(o)
-				}
+			if i := slices.Index(a.tabs, t); i >= 0 {
+				others := slices.Delete(slices.Clone(a.tabs), i, i+1)
+				a.requestCloseTabs(others...)
 			}
 		})
 	}

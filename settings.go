@@ -209,7 +209,8 @@ type Shell struct {
 }
 
 type General struct {
-	ConfirmClose *bool `json:"confirmClose,omitempty" kind:"pc" label:"Confirm closing a pane running a program" group:"Panes"`
+	ConfirmClose         *bool `json:"confirmClose,omitempty" kind:"pc" label:"Confirm closing a pane running a program" group:"Panes" os:"windows,darwin,linux"`
+	ConfirmCloseSessions *bool `json:"confirmCloseSessions,omitempty" kind:"pc" label:"Confirm closing terminal panes and tabs" group:"Panes" os:"android" note:"Ask before ending a terminal session, even when the shell is idle."`
 	// Notifications turns the desktop's notifications on: those of long
 	// commands (Notify), of programs' status (Terminal.StatusNotify) and
 	// those programs send (OSC 9, 777). Off, none shows, and on Windows
@@ -311,7 +312,8 @@ var builtin = Settings{
 	},
 	Shell: Shell{Login: on, StartIn: "current", Resume: "ask"},
 	General: General{
-		ConfirmClose: off, Notifications: off, Notify: on, NotifyAfter: 8, Attention: on, ReconnectAttempts: 5,
+		ConfirmClose: off, ConfirmCloseSessions: on,
+		Notifications: off, Notify: on, NotifyAfter: 8, Attention: on, ReconnectAttempts: 5,
 		LogWhileConnecting: on, StartWith: "local", ServerFallback: "ask", Backup: on, KeepConnections: on,
 	},
 	Hosts: Hosts{Agent: "auto"},

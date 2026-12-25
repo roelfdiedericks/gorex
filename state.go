@@ -558,6 +558,8 @@ type App struct {
 	hostSel    int
 	hostErr    string
 	hostForget string
+	// closeAsk holds the exact sessions a mobile close would end.
+	closeAsk *sessionClose
 	// restartAsk has the window ask before its session server restarts.
 	restartAsk bool
 	// resumeOffers are the programs the window asks whether to bring

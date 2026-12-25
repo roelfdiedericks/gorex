@@ -290,14 +290,14 @@ func (a *App) closeFocused() {
 		a.closePeek()
 		return
 	}
-	if t := a.tab(); t != nil && t.Focus != nil && a.confirmClose([]*Pane{t.Focus}) {
-		a.closePane(t.Focus)
+	if t := a.tab(); t != nil && t.Focus != nil {
+		a.requestClosePane(t.Focus)
 	}
 }
 
 func (a *App) closeActiveTab() {
-	if t := a.tab(); t != nil && a.confirmClose(t.panes()) {
-		a.closeTab(t)
+	if t := a.tab(); t != nil {
+		a.requestCloseTabs(t)
 	}
 }
 
