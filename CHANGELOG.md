@@ -4,6 +4,20 @@ Each release's version is its heading in this file. The `version` in
 `mygo.json` must match the top heading. Otherwise `make website` refuses
 to build. It also refuses to build a version that is already published.
 
+## 0.2.2
+
+- On Android, tapping Close on a terminal pane or tab now shows which
+  sessions would end. Tap Keep open, press Back or tap outside the
+  sheet to leave them running. Close Other Tabs asks once for the
+  whole group. File previews still close without this extra step.
+- GoRex asks even when a shell is idle. To turn this off on your phone,
+  go to Settings › Defaults › General › Panes and turn off “Confirm
+  closing terminal panes and tabs”.
+
+This update is for the Android preview only. Install the APK from
+https://gorex.goclaw.org over the previous preview to keep your hosts,
+settings and keys. The desktop release is still 0.2.1.
+
 ## 0.2.1
 
 - On Android, scrolling through an omp session no longer opens the
